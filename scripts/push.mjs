@@ -37,12 +37,17 @@ const useWsl =
     hasWsl();
 
 const userArgs = process.argv.slice(2);
-const deployArgs =
+const baseDeployArgs =
     userArgs.length === 0
         ? ["frame"]
         : userArgs.some((arg) => !arg.startsWith("-"))
           ? userArgs
           : ["frame", ...userArgs];
+const deployArgs = [
+    ...baseDeployArgs,
+    "-i",
+    "pb_public,pb_public/**/*,node_modules,node_modules/**/*",
+];
 
 // 1. Export schema snapshot before pushing
 function generateSchemaSnapshot() {
@@ -88,20 +93,27 @@ function generateSchemaSnapshot() {
     }
 }
 
-// 2. Build frontend assets so pb_public/ is fresh
+// 2. Build production frontend assets so pb_public/ is fresh
 function buildFrontend() {
-    try {
-        console.log("Building frontend assets...");
-        const res = spawnSync("npm", ["run", "build"], {
-            cwd: workspaceRoot,
-            stdio: "inherit",
-            shell: true,
-        });
-        if (res.status !== 0) {
-            console.warn("Warning: Frontend build exited with a non-zero status.");
-        }
-    } catch (err) {
-        console.warn("Warning: Failed to run frontend build:", err.message);
+    console.log("Building production frontend assets...");
+    const res = spawnSync("npm", ["run", "build"], {
+        cwd: workspaceRoot,
+        stdio: "inherit",
+        shell: isWindows,
+        env: { ...process.env, NODE_ENV: "production" },
+    });
+    if (res.error) {
+        console.error("Error: Failed to run production frontend build:", res.error.message);
+        process.exit(1);
+    }
+    if (res.status !== 0) {
+        console.error(`Error: Production frontend build exited with status ${res.status}. Aborting push.`);
+        process.exit(res.status ?? 1);
+    }
+    const prodEntry = path.join(workspaceRoot, "pb_public", "index.html");
+    if (!fs.existsSync(prodEntry)) {
+        console.error("Error: Production build output missing (pb_public/index.html not found). Aborting push.");
+        process.exit(1);
     }
 }
 

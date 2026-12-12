@@ -46,7 +46,13 @@
     "prettier-plugin-ejs": "^1.0.3",
     "prettier-plugin-tailwindcss": "^0.6.14",
     "tailwindcss": "^3.4.17",
-    "vite": "^5.4.21"
+    "vite": "^6.4.4"
+  },
+  "overrides": {
+    "basic-ftp": "^6.2.6",
+    "glob": "^15.0.3",
+    "minimatch": "^11.0.12",
+    "postcss-selector-parser": "^6.1.5"
   },
   "dependencies": {
     "baseline-browser-mapping": "^2.9.17",
