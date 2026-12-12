@@ -2,12 +2,6 @@ import { createRouter, createWebHistory } from 'vue-router';
 import { pb } from '@/lib/pocketbase';
 
 import SlideshowView from '@/views/SlideshowView.vue';
-import SettingsView from '@/views/SettingsView.vue';
-import ProfileView from '@/views/ProfileView.vue';
-import ProfileEditView from '@/views/ProfileEditView.vue';
-import LoginView from '@/views/LoginView.vue';
-import RegisterView from '@/views/RegisterView.vue';
-import OAuthRedirectView from '@/views/OAuthRedirectView.vue';
 
 const routes = [
     {
@@ -19,37 +13,37 @@ const routes = [
     {
         path: '/settings',
         name: 'settings',
-        component: SettingsView,
+        component: () => import('@/views/SettingsView.vue'),
         meta: { requiresAuth: true },
     },
     {
         path: '/profile',
         name: 'profile',
-        component: ProfileView,
+        component: () => import('@/views/ProfileView.vue'),
         meta: { requiresAuth: true },
     },
     {
         path: '/profile/edit',
         name: 'profile-edit',
-        component: ProfileEditView,
+        component: () => import('@/views/ProfileEditView.vue'),
         meta: { requiresAuth: true },
     },
     {
         path: '/login',
         name: 'login',
-        component: LoginView,
+        component: () => import('@/views/LoginView.vue'),
         meta: { guestOnly: true, hideHeader: true },
     },
     {
         path: '/register',
         name: 'register',
-        component: RegisterView,
+        component: () => import('@/views/RegisterView.vue'),
         meta: { guestOnly: true, hideHeader: true },
     },
     {
         path: '/auth/oauth/redirect',
         name: 'oauth-redirect',
-        component: OAuthRedirectView,
+        component: () => import('@/views/OAuthRedirectView.vue'),
         meta: { hideHeader: true },
     },
     {
@@ -63,16 +57,16 @@ const router = createRouter({
     routes,
 });
 
-router.beforeEach((to, from, next) => {
+router.beforeEach((to) => {
     const isAuthed = pb.authStore.isValid && !!pb.authStore.model;
 
     if (to.meta.requiresAuth && !isAuthed) {
-        next({ path: '/login', query: { redirect: to.fullPath } });
-    } else if (to.meta.guestOnly && isAuthed) {
-        next('/');
-    } else {
-        next();
+        return { path: '/login', query: { redirect: to.fullPath } };
     }
+    if (to.meta.guestOnly && isAuthed) {
+        return '/';
+    }
+    return true;
 });
 
 export default router;

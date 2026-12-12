@@ -9,7 +9,7 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue';
+import { onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import Header from '@/components/Header.vue';
 import Toast from '@/components/Toast.vue';
@@ -20,12 +20,19 @@ const route = useRoute();
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
 
-onMounted(async () => {
+onMounted(() => {
     settingsStore.initTheme();
-    if (authStore.isAuthenticated) {
-        try {
-            await settingsStore.fetchSettingsAndAlbums();
-        } catch (e) {}
-    }
 });
+
+watch(
+    () => authStore.isAuthenticated,
+    async (authed) => {
+        if (authed) {
+            try {
+                await settingsStore.fetchSettingsAndAlbums();
+            } catch (e) {}
+        }
+    },
+    { immediate: true }
+);
 </script>

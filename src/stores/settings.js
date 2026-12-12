@@ -23,6 +23,7 @@ export const useSettingsStore = defineStore('settings', () => {
         cache_ttl: 604800,
     });
     const albums = ref([]);
+    let pendingFetch = null;
 
     function initTheme() {
         const saved = localStorage.getItem('theme') || 'dark';
@@ -63,15 +64,31 @@ export const useSettingsStore = defineStore('settings', () => {
         applyCustomColors();
     }
 
+    function setAlbums(newAlbums) {
+        albums.value = Array.isArray(newAlbums) ? newAlbums : [];
+    }
+
+    function setActiveAlbumId(albumId) {
+        settings.value = { ...settings.value, active_album: albumId || '' };
+    }
+
     async function fetchSettingsAndAlbums() {
-        const res = await pb.send('/api/custom/settings', { method: 'GET' });
-        if (res.settings) {
-            setSettings(res.settings);
-        }
-        if (res.albums) {
-            albums.value = res.albums;
-        }
-        return res;
+        if (pendingFetch) return pendingFetch;
+        pendingFetch = (async () => {
+            try {
+                const res = await pb.send('/api/custom/settings', { method: 'GET' });
+                if (res.settings) {
+                    setSettings(res.settings);
+                }
+                if (res.albums) {
+                    setAlbums(res.albums);
+                }
+                return res;
+            } finally {
+                pendingFetch = null;
+            }
+        })();
+        return pendingFetch;
     }
 
     async function postSettingsAction(action, payload = {}) {
@@ -90,6 +107,8 @@ export const useSettingsStore = defineStore('settings', () => {
         applyTheme,
         applyCustomColors,
         setSettings,
+        setAlbums,
+        setActiveAlbumId,
         fetchSettingsAndAlbums,
         postSettingsAction,
     };

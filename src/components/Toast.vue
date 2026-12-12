@@ -1,5 +1,5 @@
 <template>
-    <div class="toast toast-end toast-bottom z-[200] pointer-events-auto">
+    <div class="toast toast-end toast-bottom z-[200] pointer-events-auto" aria-live="polite" role="status">
         <transition-group
             enter-active-class="transition duration-300 ease-out"
             enter-from-class="transform translate-y-4 opacity-0"
@@ -15,6 +15,8 @@
             >
                 <span>{{ toast.message }}</span>
                 <button
+                    type="button"
+                    aria-label="Close notification"
                     @click="toastStore.removeToast(toast.id)"
                     class="btn btn-ghost btn-xs btn-circle text-current hover:bg-black/10"
                 >

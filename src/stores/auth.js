@@ -51,8 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
             throw new Error('Google OAuth provider is not configured.');
         }
 
-        const isProdHost = window.location.hostname === 'frame.jkim.win';
-        const canonicalOrigin = isProdHost ? 'https://frame.jkim.win' : window.location.origin;
+        const canonicalOrigin = import.meta.env.VITE_PUBLIC_ORIGIN || window.location.origin;
         const redirectURL = `${canonicalOrigin}/auth/oauth/redirect`;
         const authUrl = provider.authURL + encodeURIComponent(redirectURL);
 
@@ -88,6 +87,12 @@ export const useAuthStore = defineStore('auth', () => {
         return authData;
     }
 
+    function updateUserRecord(record) {
+        if (!record) return;
+        pb.authStore.save(pb.authStore.token, record);
+        user.value = record;
+    }
+
     function logout() {
         pb.authStore.clear();
         user.value = null;
@@ -103,6 +108,7 @@ export const useAuthStore = defineStore('auth', () => {
         register,
         startGoogleOAuth,
         completeOAuth,
+        updateUserRecord,
         logout,
     };
 });

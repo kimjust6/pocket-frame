@@ -61,6 +61,7 @@
                         <input
                             v-model="email"
                             type="email"
+                            autocomplete="email"
                             required
                             placeholder="you@example.com"
                             class="input input-bordered input-sm w-full bg-base-100 text-base-content rounded-lg"
@@ -71,6 +72,7 @@
                         <input
                             v-model="password"
                             type="password"
+                            autocomplete="new-password"
                             required
                             minlength="8"
                             placeholder="At least 8 characters"

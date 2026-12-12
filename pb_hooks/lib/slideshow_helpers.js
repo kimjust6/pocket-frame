@@ -58,15 +58,127 @@ function extractUrlCandidate(rawValue) {
     return trimmed;
 }
 
+function isBlockedMetadataHost(hostname) {
+    if (!hostname) return true;
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    // Block cloud instance metadata endpoints while allowing self-hosted LAN/local Immich servers
+    if (host === 'metadata.google.internal') return true;
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+        const a = parseInt(ipv4[1], 10);
+        const b = parseInt(ipv4[2], 10);
+        if (a === 169 && b === 254) return true;
+    }
+    if (/^fe80:/i.test(host)) {
+        return true;
+    }
+    return false;
+}
+
 function normalizeHttpUrl(rawValue) {
     const candidate = extractUrlCandidate(rawValue);
     if (!candidate) return '';
     const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(candidate)
         ? candidate
         : `https://${candidate}`;
-    const match = withScheme.match(/^(https?:\/\/)?([a-zA-Z0-9.-]+)(:\d+)?(\/.*)?$/);
+    const match = withScheme.match(/^https?:\/\/([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:\d+)?(\/.*)?$/);
     if (!match) return '';
+    if (isBlockedMetadataHost(match[1])) return '';
     return withScheme;
+}
+
+function parseIntWithDefault(value, fallback, minValue) {
+    if (value === null || value === undefined || value === '') return fallback;
+    const parsed = parseInt(value, 10);
+    if (isNaN(parsed)) return fallback;
+    if (typeof minValue === 'number' && parsed < minValue) return fallback;
+    return parsed;
+}
+
+function getDefaultSettings() {
+    return {
+        id: 'defaultsettings',
+        color_primary: "#d9d9d9",
+        color_accent: "#50fbc2",
+        color_background: "#282525",
+        search_engine: "https://www.google.com/search?q=",
+        fallback_url: "",
+        fallback_urls: [],
+        active_album: "",
+        randomize: false,
+        prioritize_videos: false,
+        latest_pin_count: 6,
+        slide_interval: 7,
+        video_repeat_threshold: 5,
+        video_repeat_count: 3,
+        autoplay_fullscreen: false,
+        cache_ttl: 604800
+    };
+}
+
+function getOrCreateUserSettings(userId) {
+    const defaults = getDefaultSettings();
+    const records = $app.findRecordsByFilter("flame_settings", "user = {:user}", "", 1, 0, { user: userId });
+    let record = records && records.length ? records[0] : null;
+
+    if (!record) {
+        const collection = $app.findCollectionByNameOrId("flame_settings");
+        record = new Record(collection);
+        record.set("user", userId);
+        record.set("color_primary", defaults.color_primary);
+        record.set("color_accent", defaults.color_accent);
+        record.set("color_background", defaults.color_background);
+        record.set("search_engine", defaults.search_engine);
+        record.set("cache_ttl", defaults.cache_ttl);
+        $app.save(record);
+    }
+
+    const settings = {
+        id: record.id,
+        user: record.getString("user") || userId,
+        color_primary: record.getString("color_primary") || defaults.color_primary,
+        color_accent: record.getString("color_accent") || defaults.color_accent,
+        color_background: record.getString("color_background") || defaults.color_background,
+        search_engine: record.getString("search_engine") || defaults.search_engine,
+        fallback_url: record.getString("fallback_url") || defaults.fallback_url,
+        fallback_urls: [],
+        active_album: record.getString("active_album") || "",
+        randomize: record.getBool("randomize"),
+        prioritize_videos: record.getBool("prioritize_videos"),
+        latest_pin_count: parseIntWithDefault(record.getInt("latest_pin_count"), 6, 0),
+        slide_interval: parseIntWithDefault(record.getInt("slide_interval"), 7, 1),
+        video_repeat_threshold: parseIntWithDefault(record.getInt("video_repeat_threshold"), 5, 0),
+        video_repeat_count: parseIntWithDefault(record.getInt("video_repeat_count"), 3, 1),
+        autoplay_fullscreen: record.getBool("autoplay_fullscreen"),
+        cache_ttl: parseIntWithDefault(record.getInt("cache_ttl"), 604800, 1)
+    };
+
+    return { record, settings };
+}
+
+function writeCacheEntry(cacheKey, payload, expiresAt) {
+    $app.store().set("flame_cache_" + cacheKey, JSON.stringify(payload));
+    let keysList = [];
+    try {
+        const rawKeys = $app.store().get("flame_cache_keys");
+        if (rawKeys) keysList = JSON.parse(rawKeys);
+    } catch (kErr) {}
+
+    let foundIndex = -1;
+    for (let idx = 0; idx < keysList.length; idx++) {
+        const item = keysList[idx];
+        if ((typeof item === 'string' && item === cacheKey) || (item && item.key === cacheKey)) {
+            foundIndex = idx;
+            break;
+        }
+    }
+    const newEntry = { key: cacheKey, expiresAt };
+    if (foundIndex > -1) {
+        keysList[foundIndex] = newEntry;
+    } else {
+        keysList.push(newEntry);
+    }
+    $app.store().set("flame_cache_keys", JSON.stringify(keysList));
 }
 
 function parseShareInfo(urlValue) {
@@ -161,9 +273,11 @@ function fetchSharePayload(origin, shareKey, atToken, log) {
 
 function fetchOgImageFallback(urlValue, log) {
     try {
-        log("fetchOgImageFallback trying: " + urlValue);
+        const safeUrl = normalizeHttpUrl(urlValue);
+        if (!safeUrl) return [];
+        log("fetchOgImageFallback trying: " + safeUrl);
         const res = $http.send({
-            url: urlValue,
+            url: safeUrl,
             method: "GET",
             timeout: 10
         });
@@ -375,6 +489,10 @@ function biasedShuffle(array) {
 module.exports = {
     getAuthUser,
     getCacheTtlMs,
+    parseIntWithDefault,
+    getDefaultSettings,
+    getOrCreateUserSettings,
+    writeCacheEntry,
     extractUrlCandidate,
     normalizeHttpUrl,
     parseShareInfo,

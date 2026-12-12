@@ -219,6 +219,7 @@ let touchStartY = 0;
 let slideTimerId = null;
 let controlsTimeout = null;
 let watchdogIntervalId = null;
+let videoPlayTimeoutId = null;
 
 let slideIntervalMs = 7000;
 let videoRepeatThreshold = 5;
@@ -238,6 +239,7 @@ function preloadNext() {
         const nextItem = images.value[nextIdx];
         if (nextItem && nextItem.type !== 'VIDEO' && nextItem.url) {
             const img = new Image();
+            img.referrerPolicy = 'no-referrer';
             img.src = nextItem.url;
         }
     }
@@ -273,6 +275,10 @@ function prevImage() {
 }
 
 function cleanupCurrentVideo() {
+    if (videoPlayTimeoutId) {
+        clearTimeout(videoPlayTimeoutId);
+        videoPlayTimeoutId = null;
+    }
     const v = currentVideoRef.value;
     if (v) {
         try {
@@ -296,7 +302,10 @@ function resetSlideTimer() {
 function onVideoCanPlay(e) {
     const v = e.target;
     v.muted = true;
-    setTimeout(() => {
+    if (videoPlayTimeoutId) clearTimeout(videoPlayTimeoutId);
+    videoPlayTimeoutId = setTimeout(() => {
+        videoPlayTimeoutId = null;
+        if (currentVideoRef.value !== v) return;
         v.play()
             .then(() => { v.muted = false; })
             .catch(() => { v.muted = false; });

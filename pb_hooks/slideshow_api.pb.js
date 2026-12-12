@@ -67,68 +67,21 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
         } catch (err) {}
     }
 
-    let settings = {
-        id: 'defaultsettings',
-        color_primary: "#d9d9d9",
-        color_accent: "#50fbc2",
-        color_background: "#282525",
-        search_engine: "https://www.google.com/search?q=",
-        fallback_url: "",
-        fallback_urls: [],
-        randomize: false,
-        prioritize_videos: false,
-        latest_pin_count: 6,
-        slide_interval: 7,
-        video_repeat_threshold: 5,
-        video_repeat_count: 3,
-        autoplay_fullscreen: false,
-        cache_ttl: 604800
-    };
-
-    const userFilter = "user = {:user}";
-    const filterParams = { user: user.id };
+    let settings = helpers.getDefaultSettings();
 
     try {
-        const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, filterParams);
-        let record = records && records.length ? records[0] : null;
-
-        if (!record) {
-            const collection = $app.findCollectionByNameOrId("flame_settings");
-            record = new Record(collection);
-            record.set("user", user.id);
-            record.set("color_primary", settings.color_primary);
-            record.set("color_accent", settings.color_accent);
-            record.set("color_background", settings.color_background);
-            record.set("search_engine", settings.search_engine);
-            record.set("cache_ttl", settings.cache_ttl);
-            $app.save(record);
-        }
+        const loaded = helpers.getOrCreateUserSettings(user.id);
+        const record = loaded.record;
+        settings = loaded.settings;
 
         if (record) {
-            settings = {
-                id: record.id,
-                user: record.getString("user") || user.id,
-                color_primary: record.getString("color_primary") || settings.color_primary,
-                color_accent: record.getString("color_accent") || settings.color_accent,
-                color_background: record.getString("color_background") || settings.color_background,
-                search_engine: record.getString("search_engine") || settings.search_engine,
-                fallback_url: record.getString("fallback_url") || settings.fallback_url,
-                fallback_urls: [],
-                active_album: record.getString("active_album") || "",
-                randomize: record.getBool("randomize"),
-                prioritize_videos: record.getBool("prioritize_videos"),
-                latest_pin_count: record.getInt("latest_pin_count") || 6,
-                slide_interval: record.getInt("slide_interval") || 7,
-                video_repeat_threshold: record.getInt("video_repeat_threshold") || 5,
-                video_repeat_count: record.getInt("video_repeat_count") || 3,
-                autoplay_fullscreen: record.getBool("autoplay_fullscreen"),
-                cache_ttl: record.getInt("cache_ttl") || 604800
-            };
-
             let activeAlbum = null;
             if (settings.active_album) {
                 try {
-                    activeAlbum = $app.findRecordById("flame_albums", settings.active_album);
+                    const candidate = $app.findRecordById("flame_albums", settings.active_album);
+                    if (candidate && candidate.getString("user") === user.id) {
+                        activeAlbum = candidate;
+                    }
                 } catch (err) {}
             }
 
@@ -159,7 +112,9 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
                 settings.active_album = activeAlbum.id;
             }
         }
-    } catch (err) {}
+    } catch (err) {
+        console.error("[slideshow_api] Error loading settings:", err);
+    }
 
     let rawAssets = [];
     let images = [];
@@ -251,27 +206,7 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
                         expiresAt: now + CACHE_TTL_MS
                     };
                     try {
-                        $app.store().set("flame_cache_" + cacheKey, JSON.stringify(newCache));
-                        let keysList = [];
-                        try {
-                            const rawKeys = $app.store().get("flame_cache_keys");
-                            if (rawKeys) keysList = JSON.parse(rawKeys);
-                        } catch (kErr) {}
-                        let foundIndex = -1;
-                        for (let idx = 0; idx < keysList.length; idx++) {
-                            const item = keysList[idx];
-                            if ((typeof item === 'string' && item === cacheKey) || (item && item.key === cacheKey)) {
-                                foundIndex = idx;
-                                break;
-                            }
-                        }
-                        const newEntry = { key: cacheKey, expiresAt: newCache.expiresAt };
-                        if (foundIndex > -1) {
-                            keysList[foundIndex] = newEntry;
-                        } else {
-                            keysList.push(newEntry);
-                        }
-                        $app.store().set("flame_cache_keys", JSON.stringify(keysList));
+                        helpers.writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
                     } catch (sErr) {}
                 } else if (cached && cached.assets && cached.assets.length > 0) {
                     rawAssets = cached.assets;
@@ -338,7 +273,7 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
                             expiresAt: now + CACHE_TTL_MS
                         };
                         try {
-                            $app.store().set("flame_cache_" + cacheKey, JSON.stringify(newCache));
+                            helpers.writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
                         } catch (e) {}
                     } else if (cached && cached.images && cached.images.length > 0) {
                         allFallbackAssets = allFallbackAssets.concat(cached.images);
@@ -464,57 +399,12 @@ routerAdd("GET", "/api/custom/settings", (e) => {
 
     const userFilter = "user = {:user}";
     const filterParams = { user: user.id };
-    let settings = {
-        id: 'defaultsettings',
-        color_primary: "#d9d9d9",
-        color_accent: "#50fbc2",
-        color_background: "#282525",
-        search_engine: "https://www.google.com/search?q=",
-        randomize: false,
-        prioritize_videos: false,
-        latest_pin_count: 6,
-        slide_interval: 7,
-        video_repeat_threshold: 5,
-        video_repeat_count: 3,
-        autoplay_fullscreen: false,
-        cache_ttl: 604800
-    };
+    let settings = helpers.getDefaultSettings();
 
     let albums = [];
     try {
-        const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, filterParams);
-        let record = records && records.length ? records[0] : null;
-        if (!record) {
-            const collection = $app.findCollectionByNameOrId("flame_settings");
-            record = new Record(collection);
-            record.set("user", user.id);
-            record.set("color_primary", settings.color_primary);
-            record.set("color_accent", settings.color_accent);
-            record.set("color_background", settings.color_background);
-            record.set("search_engine", settings.search_engine);
-            record.set("cache_ttl", settings.cache_ttl);
-            $app.save(record);
-        }
-        if (record) {
-            settings = {
-                id: record.id,
-                user: record.getString("user") || user.id,
-                color_primary: record.getString("color_primary") || settings.color_primary,
-                color_accent: record.getString("color_accent") || settings.color_accent,
-                color_background: record.getString("color_background") || settings.color_background,
-                search_engine: record.getString("search_engine") || settings.search_engine,
-                fallback_url: record.getString("fallback_url") || settings.fallback_url,
-                active_album: record.getString("active_album") || "",
-                randomize: record.getBool("randomize"),
-                prioritize_videos: record.getBool("prioritize_videos"),
-                latest_pin_count: record.getInt("latest_pin_count") || 6,
-                slide_interval: record.getInt("slide_interval") || 7,
-                video_repeat_threshold: record.getInt("video_repeat_threshold") || 5,
-                video_repeat_count: record.getInt("video_repeat_count") || 3,
-                autoplay_fullscreen: record.getBool("autoplay_fullscreen"),
-                cache_ttl: record.getInt("cache_ttl") || 604800
-            };
-        }
+        const loaded = helpers.getOrCreateUserSettings(user.id);
+        settings = loaded.settings;
 
         const albumRecords = $app.findRecordsByFilter("flame_albums", userFilter, "order,created", 100, 0, filterParams);
         if (albumRecords && albumRecords.length > 0) {
@@ -565,19 +455,32 @@ routerAdd("POST", "/api/custom/settings", (e) => {
     try {
         if (action === 'save_settings') {
             const settingsId = body.settings_id;
-            const record = $app.findRecordById("flame_settings", settingsId);
+            const record = settingsId ? $app.findRecordById("flame_settings", settingsId) : null;
+            if (!record || record.getString("user") !== user.id) {
+                return e.json(403, { error: "Forbidden" });
+            }
             if (body.color_primary !== undefined) record.set("color_primary", body.color_primary);
             if (body.color_accent !== undefined) record.set("color_accent", body.color_accent);
             if (body.color_background !== undefined) record.set("color_background", body.color_background);
             if (body.randomize !== undefined) record.set("randomize", !!body.randomize);
             if (body.prioritize_videos !== undefined) record.set("prioritize_videos", !!body.prioritize_videos);
             if (body.autoplay_fullscreen !== undefined) record.set("autoplay_fullscreen", !!body.autoplay_fullscreen);
-            if (body.latest_pin_count !== undefined) record.set("latest_pin_count", parseInt(body.latest_pin_count, 10) || 6);
-            if (body.slide_interval !== undefined) record.set("slide_interval", parseInt(body.slide_interval, 10) || 7);
-            if (body.video_repeat_threshold !== undefined) record.set("video_repeat_threshold", parseInt(body.video_repeat_threshold, 10) || 5);
-            if (body.video_repeat_count !== undefined) record.set("video_repeat_count", parseInt(body.video_repeat_count, 10) || 3);
-            if (body.cache_ttl !== undefined) record.set("cache_ttl", parseInt(body.cache_ttl, 10) || 604800);
-            if (body.active_album !== undefined) record.set("active_album", body.active_album || null);
+            if (body.latest_pin_count !== undefined) record.set("latest_pin_count", helpers.parseIntWithDefault(body.latest_pin_count, 6, 0));
+            if (body.slide_interval !== undefined) record.set("slide_interval", helpers.parseIntWithDefault(body.slide_interval, 7, 1));
+            if (body.video_repeat_threshold !== undefined) record.set("video_repeat_threshold", helpers.parseIntWithDefault(body.video_repeat_threshold, 5, 0));
+            if (body.video_repeat_count !== undefined) record.set("video_repeat_count", helpers.parseIntWithDefault(body.video_repeat_count, 3, 1));
+            if (body.cache_ttl !== undefined) record.set("cache_ttl", helpers.parseIntWithDefault(body.cache_ttl, 604800, 1));
+            if (body.active_album !== undefined) {
+                if (body.active_album) {
+                    const album = $app.findRecordById("flame_albums", body.active_album);
+                    if (!album || album.getString("user") !== user.id) {
+                        return e.json(403, { error: "Forbidden" });
+                    }
+                    record.set("active_album", album.id);
+                } else {
+                    record.set("active_album", null);
+                }
+            }
             $app.save(record);
             return e.json(200, { success: true });
         }
@@ -594,14 +497,17 @@ routerAdd("POST", "/api/custom/settings", (e) => {
                 try { fallbackUrls = JSON.parse(fallbackUrls); } catch (err) { fallbackUrls = [fallbackUrls]; }
             }
             record.set("fallback_urls", fallbackUrls);
-            record.set("order", parseInt(body.order, 10) || 0);
+            record.set("order", helpers.parseIntWithDefault(body.order, 0, 0));
             $app.save(record);
             return e.json(200, { success: true, id: record.id });
         }
 
         if (action === 'update_album') {
             const albumId = body.album_id;
-            const record = $app.findRecordById("flame_albums", albumId);
+            const record = albumId ? $app.findRecordById("flame_albums", albumId) : null;
+            if (!record || record.getString("user") !== user.id) {
+                return e.json(403, { error: "Forbidden" });
+            }
             if (body.name !== undefined) record.set("name", body.name);
             if (body.immich_url !== undefined) record.set("immich_url", body.immich_url || "");
             if (body.amazon_url !== undefined) record.set("amazon_url", body.amazon_url || "");
@@ -616,7 +522,11 @@ routerAdd("POST", "/api/custom/settings", (e) => {
 
         if (action === 'delete_album') {
             const albumId = body.album_id;
-            $app.delete($app.findRecordById("flame_albums", albumId));
+            const record = albumId ? $app.findRecordById("flame_albums", albumId) : null;
+            if (!record || record.getString("user") !== user.id) {
+                return e.json(403, { error: "Forbidden" });
+            }
+            $app.delete(record);
             const userFilter = "user = {:user}";
             const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, { user: user.id });
             const settingsRecord = records && records.length ? records[0] : null;
@@ -633,10 +543,13 @@ routerAdd("POST", "/api/custom/settings", (e) => {
         }
 
         if (action === 'swap_albums') {
-            const albumA = $app.findRecordById("flame_albums", body.albumA_id);
-            const albumB = $app.findRecordById("flame_albums", body.albumB_id);
-            const orderA = parseInt(body.albumA_order, 10);
-            const orderB = parseInt(body.albumB_order, 10);
+            const albumA = body.albumA_id ? $app.findRecordById("flame_albums", body.albumA_id) : null;
+            const albumB = body.albumB_id ? $app.findRecordById("flame_albums", body.albumB_id) : null;
+            if (!albumA || !albumB || albumA.getString("user") !== user.id || albumB.getString("user") !== user.id) {
+                return e.json(403, { error: "Forbidden" });
+            }
+            const orderA = helpers.parseIntWithDefault(body.albumA_order, 0, 0);
+            const orderB = helpers.parseIntWithDefault(body.albumB_order, 0, 0);
             albumA.set("order", orderA);
             albumB.set("order", orderB);
             $app.save(albumA);
@@ -645,11 +558,19 @@ routerAdd("POST", "/api/custom/settings", (e) => {
         }
 
         if (action === 'set_active_album') {
+            let targetAlbumId = null;
+            if (body.album_id) {
+                const album = $app.findRecordById("flame_albums", body.album_id);
+                if (!album || album.getString("user") !== user.id) {
+                    return e.json(403, { error: "Forbidden" });
+                }
+                targetAlbumId = album.id;
+            }
             const userFilter = "user = {:user}";
             const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, { user: user.id });
             const settingsRecord = records && records.length ? records[0] : null;
             if (settingsRecord) {
-                settingsRecord.set("active_album", body.album_id || null);
+                settingsRecord.set("active_album", targetAlbumId);
                 $app.save(settingsRecord);
             }
             return e.json(200, { success: true });

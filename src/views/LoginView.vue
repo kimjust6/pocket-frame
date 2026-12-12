@@ -62,6 +62,7 @@
                         <input
                             v-model="email"
                             type="email"
+                            autocomplete="email"
                             required
                             placeholder="you@example.com"
                             class="input input-bordered input-sm w-full bg-base-100 text-base-content rounded-lg"
@@ -72,6 +73,7 @@
                         <input
                             v-model="password"
                             type="password"
+                            autocomplete="current-password"
                             required
                             placeholder="••••••••"
                             class="input input-bordered input-sm w-full bg-base-100 text-base-content rounded-lg"
@@ -106,10 +108,11 @@
 
 <script setup>
 import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const toastStore = useToastStore();
@@ -134,7 +137,10 @@ async function handleEmailLogin() {
     try {
         await authStore.login(email.value, password.value);
         toastStore.success('Signed in successfully!');
-        router.push('/');
+        const redirectTarget = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') && !route.query.redirect.startsWith('//')
+            ? route.query.redirect
+            : '/';
+        router.push(redirectTarget);
     } catch (err) {
         toastStore.error(err.message || 'Invalid email or password.');
     } finally {

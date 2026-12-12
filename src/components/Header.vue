@@ -37,7 +37,7 @@
 
                 <!-- Theme Toggle Button -->
                 <label class="btn btn-circle btn-ghost swap swap-rotate text-base-content" title="Toggle Theme">
-                    <input type="checkbox" :checked="settingsStore.isDarkMode" @change="settingsStore.toggleTheme()" />
+                    <input type="checkbox" aria-label="Toggle dark mode" :checked="settingsStore.isDarkMode" @change="settingsStore.toggleTheme()" />
                     <!-- Moon Icon (Dark Mode On) -->
                     <svg class="swap-on h-5 w-5 fill-current" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
                         <path d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z"/>
@@ -50,7 +50,7 @@
 
                 <!-- Avatar / User Profile Dropdown -->
                 <div v-if="authStore.isAuthenticated" class="dropdown dropdown-end">
-                    <div tabindex="0" role="button" class="avatar btn btn-circle btn-ghost">
+                    <div tabindex="0" role="button" aria-label="User menu" aria-haspopup="true" class="avatar btn btn-circle btn-ghost">
                         <div class="w-10 overflow-hidden rounded-full ring ring-primary ring-offset-2 ring-offset-base-100 transition-all duration-200 hover:ring-accent">
                             <img
                                 v-if="avatarUrl"
@@ -70,7 +70,7 @@
                         <div class="divider my-1"></div>
                         <li><router-link to="/profile">Profile</router-link></li>
                         <li><router-link to="/settings">Settings</router-link></li>
-                        <li><a @click.prevent="handleLogout" class="text-error hover:bg-error/10">Logout</a></li>
+                        <li><button type="button" @click="handleLogout" class="text-error hover:bg-error/10">Logout</button></li>
                     </ul>
                 </div>
             </div>

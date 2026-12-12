@@ -93,7 +93,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { pb, getFileUrl } from '@/lib/pocketbase';
 import { useAuthStore } from '@/stores/auth';
@@ -124,24 +124,33 @@ const currentAvatarUrl = computed(() => {
     return getFileUrl(user.value, user.value.avatar);
 });
 
-onMounted(() => {
-    if (user.value) {
-        form.name = user.value.name || '';
-        form.shortHand = user.value.shortHand || '';
-        form.bio = user.value.bio || '';
-    }
-});
+watch(
+    user,
+    (u) => {
+        if (u) {
+            form.name = u.name || '';
+            form.shortHand = u.shortHand || '';
+            form.bio = u.bio || '';
+        }
+    },
+    { immediate: true }
+);
 
 function onFileChange(e) {
     const file = e.target.files && e.target.files[0];
-    if (file) {
-        selectedFile = file;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            previewAvatarUrl.value = event.target.result;
-        };
-        reader.readAsDataURL(file);
+    if (!file) return;
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+        toastStore.warning('Avatar image must be 5MB or smaller.');
+        e.target.value = '';
+        return;
     }
+    selectedFile = file;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+        previewAvatarUrl.value = event.target.result;
+    };
+    reader.readAsDataURL(file);
 }
 
 async function handleSubmit() {
@@ -157,7 +166,7 @@ async function handleSubmit() {
         }
 
         const updated = await pb.collection('users').update(user.value.id, formData);
-        authStore.user = updated;
+        authStore.updateUserRecord(updated);
         toastStore.success('Profile updated successfully!');
         router.push('/profile');
     } catch (err) {

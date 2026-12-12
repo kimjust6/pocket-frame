@@ -411,7 +411,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
@@ -558,7 +558,7 @@ async function deleteAlbum(albumId) {
 async function setActiveAlbum(albumId) {
     try {
         await settingsStore.postSettingsAction('set_active_album', { album_id: albumId });
-        settings.value.active_album = albumId;
+        settingsStore.setActiveAlbumId(albumId);
         toastStore.success('Active album changed.');
     } catch (err) {
         toastStore.error('Failed to set active album: ' + err.message);
@@ -576,12 +576,13 @@ async function moveAlbumDown(idx) {
 }
 
 async function swapAlbums(i, j) {
+    const previousList = [...albums.value];
     const list = [...albums.value];
     const albumA = list[i];
     const albumB = list[j];
     list[i] = albumB;
     list[j] = albumA;
-    settingsStore.albums = list;
+    settingsStore.setAlbums(list);
 
     try {
         await settingsStore.postSettingsAction('swap_albums', {
@@ -594,8 +595,17 @@ async function swapAlbums(i, j) {
         albumB.order = i;
         toastStore.success('Album order saved.');
     } catch (err) {
+        settingsStore.setAlbums(previousList);
         toastStore.error('Failed to reorder albums: ' + err.message);
     }
+}
+
+function parseIntSetting(value, fallback, minValue) {
+    const parsed = parseInt(value, 10);
+    if (Number.isNaN(parsed) || (typeof minValue === 'number' && parsed < minValue)) {
+        return fallback;
+    }
+    return parsed;
 }
 
 async function performSave() {
@@ -609,11 +619,11 @@ async function performSave() {
             randomize: !!settings.value.randomize,
             prioritize_videos: !!settings.value.prioritize_videos,
             autoplay_fullscreen: !!settings.value.autoplay_fullscreen,
-            latest_pin_count: parseInt(settings.value.latest_pin_count, 10) || 6,
-            slide_interval: parseInt(settings.value.slide_interval, 10) || 7,
-            video_repeat_threshold: parseInt(settings.value.video_repeat_threshold, 10) || 5,
-            video_repeat_count: parseInt(settings.value.video_repeat_count, 10) || 3,
-            cache_ttl: (cacheDays.value || 7) * 86400,
+            latest_pin_count: parseIntSetting(settings.value.latest_pin_count, 6, 0),
+            slide_interval: parseIntSetting(settings.value.slide_interval, 7, 1),
+            video_repeat_threshold: parseIntSetting(settings.value.video_repeat_threshold, 5, 0),
+            video_repeat_count: parseIntSetting(settings.value.video_repeat_count, 3, 1),
+            cache_ttl: parseIntSetting(cacheDays.value, 7, 1) * 86400,
             active_album: settings.value.active_album || null
         });
         settingsStore.applyCustomColors();
@@ -633,15 +643,26 @@ async function applySettings() {
     }
 }
 
+let redirectTimeoutId = null;
+
 async function saveSettingsAndRedirect() {
     const ok = await performSave();
     if (ok) {
         toastStore.success('Settings saved! Redirecting to slideshow...');
-        setTimeout(() => {
+        if (redirectTimeoutId) clearTimeout(redirectTimeoutId);
+        redirectTimeoutId = setTimeout(() => {
+            redirectTimeoutId = null;
             router.push('/');
         }, 400);
     }
 }
+
+onUnmounted(() => {
+    if (redirectTimeoutId) {
+        clearTimeout(redirectTimeoutId);
+        redirectTimeoutId = null;
+    }
+});
 
 onMounted(async () => {
     try {
