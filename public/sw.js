@@ -1,4 +1,5 @@
 const CACHE_NAME = 'pocket-frame-image-cache-v1';
+const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 1 week
 
 // We want to cache images (local and external)
 const IMAGE_URL_PATTERNS = [
@@ -7,86 +8,85 @@ const IMAGE_URL_PATTERNS = [
     /\.(png|jpe?g|gif|svg|webp|ico|tiff|bmp)$/i // Generic images
 ];
 
-self.addEventListener('install', (event) => {
-    // Force active immediately
+self.addEventListener('install', () => {
     self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-    // Claim any clients immediately
     event.waitUntil(self.clients.claim());
 });
 
 let settingsCacheTtl = null;
+
+async function getCacheTtlMs() {
+    if (settingsCacheTtl !== null) return settingsCacheTtl;
+    try {
+        const settingsCache = await caches.open('pocket-frame-settings-cache');
+        const settingsResponse = await settingsCache.match('/settings.json');
+        if (settingsResponse) {
+            const settings = await settingsResponse.json();
+            settingsCacheTtl = (settings.cache_ttl || 604800) * 1000;
+            return settingsCacheTtl;
+        }
+    } catch {
+        // Fall back to default TTL
+    }
+    return DEFAULT_CACHE_TTL_MS;
+}
+
+function isCacheableResponse(response) {
+    return response && (response.status === 200 || response.status === 0);
+}
+
+async function handleImageRequest(request) {
+    const cache = await caches.open(CACHE_NAME);
+    const cachedResponse = await cache.match(request);
+
+    if (cachedResponse) {
+        const ttl = await getCacheTtlMs();
+        const dateHeader = cachedResponse.headers.get('date');
+        if (dateHeader && ttl) {
+            const age = Date.now() - new Date(dateHeader).getTime();
+            if (age > ttl) {
+                try {
+                    const networkResponse = await fetch(request);
+                    if (isCacheableResponse(networkResponse)) {
+                        cache.put(request, networkResponse.clone());
+                        return networkResponse;
+                    }
+                } catch {
+                    // Fall back to stale cached version when offline
+                }
+            }
+        }
+        return cachedResponse;
+    }
+
+    try {
+        const networkResponse = await fetch(request);
+        if (isCacheableResponse(networkResponse)) {
+            cache.put(request, networkResponse.clone());
+        }
+        return networkResponse;
+    } catch (err) {
+        console.error('Fetch failed in service worker for:', request.url, err);
+        throw err;
+    }
+}
 
 self.addEventListener('fetch', (event) => {
     const { request } = event;
     const url = new URL(request.url);
 
     if (request.mode === 'navigate') {
-        settingsCacheTtl = null; // Clear cached TTL on page navigation/reload
+        settingsCacheTtl = null;
     }
 
-    // Determine if it is an image request
-    const isImageRequest = 
+    const isImageRequest =
         request.destination === 'image' ||
         IMAGE_URL_PATTERNS.some(pattern => pattern.test(url.pathname) || pattern.test(url.href));
 
     if (isImageRequest && request.method === 'GET') {
-        event.respondWith(
-            caches.open(CACHE_NAME).then((cache) => {
-                return cache.match(request).then((cachedResponse) => {
-                    if (cachedResponse) {
-                        const checkExpiration = (ttl) => {
-                            const dateHeader = cachedResponse.headers.get('date');
-                            if (dateHeader && ttl) {
-                                const age = Date.now() - new Date(dateHeader).getTime();
-                                if (age > ttl) {
-                                    // Cache expired! Fetch from network and update cache.
-                                    // Fallback to cached version if network fails.
-                                    return fetch(request).then((networkResponse) => {
-                                        if (networkResponse && (networkResponse.status === 200 || networkResponse.status === 0)) {
-                                            cache.put(request, networkResponse.clone());
-                                            return networkResponse;
-                                        }
-                                        return cachedResponse;
-                                    }).catch(() => {
-                                        return cachedResponse;
-                                    });
-                                }
-                            }
-                            return cachedResponse;
-                        };
-
-                        if (settingsCacheTtl !== null) {
-                            return checkExpiration(settingsCacheTtl);
-                        }
-
-                        return caches.open('pocket-frame-settings-cache').then((settingsCache) => {
-                            return settingsCache.match('/settings.json').then((settingsResponse) => {
-                                if (settingsResponse) {
-                                    return settingsResponse.json().then((settings) => {
-                                        settingsCacheTtl = (settings.cache_ttl || 604800) * 1000;
-                                        return checkExpiration(settingsCacheTtl);
-                                    }).catch(() => checkExpiration(604800000));
-                                }
-                                return checkExpiration(604800000);
-                            });
-                        }).catch(() => checkExpiration(604800000));
-                    }
-
-                    return fetch(request).then((networkResponse) => {
-                        // Check if we got a valid response (status 200 or status 0 for opaque responses)
-                        if (networkResponse && (networkResponse.status === 200 || networkResponse.status === 0)) {
-                            cache.put(request, networkResponse.clone());
-                        }
-                        return networkResponse;
-                    }).catch((err) => {
-                        console.error('Fetch failed in service worker for:', request.url, err);
-                        throw err;
-                    });
-                });
-            })
-        );
+        event.respondWith(handleImageRequest(request));
     }
 });

@@ -1,110 +1,118 @@
-import { defineStore } from 'pinia';
-import { ref } from 'vue';
-import { pb } from '@/lib/pocketbase';
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import { pb } from '@/lib/pocketbase'
+import { DEFAULT_SETTINGS, isValidHexColor } from '@/utils/settings'
 
 export const useSettingsStore = defineStore('settings', () => {
-    const DEFAULT_SETTINGS = {
-        id: '',
-        color_primary: '#d9d9d9',
-        color_accent: '#50fbc2',
-        color_background: '#282525',
-        search_engine: '',
-        fallback_url: '',
-        fallback_urls: [],
-        active_album: '',
-        randomize: false,
-        prioritize_videos: false,
-        latest_pin_count: 6,
-        slide_interval: 7,
-        video_repeat_threshold: 5,
-        video_repeat_count: 3,
-        autoplay_fullscreen: false,
-        cache_ttl: 604800,
-    };
-
-    const isDarkMode = ref(localStorage.getItem('theme') !== 'light'); // Default dark
-    const settings = ref({ ...DEFAULT_SETTINGS });
-    const albums = ref([]);
-    let pendingFetch = null;
+    const isDarkMode = ref(localStorage.getItem('theme') !== 'light') // Default dark
+    const settings = ref({ ...DEFAULT_SETTINGS, fallback_urls: [] })
+    const albums = ref([])
+    let pendingFetch = null
 
     function resetSettings() {
-        settings.value = { ...DEFAULT_SETTINGS, fallback_urls: [] };
-        albums.value = [];
-        pendingFetch = null;
-        applyCustomColors();
+        settings.value = { ...DEFAULT_SETTINGS, fallback_urls: [] }
+        albums.value = []
+        pendingFetch = null
+        applyCustomColors()
     }
 
     function initTheme() {
-        const saved = localStorage.getItem('theme') || 'dark';
-        isDarkMode.value = saved === 'dark';
-        applyTheme();
+        const saved = localStorage.getItem('theme') || 'dark'
+        isDarkMode.value = saved === 'dark'
+        applyTheme()
     }
 
     function toggleTheme() {
-        isDarkMode.value = !isDarkMode.value;
-        const theme = isDarkMode.value ? 'dark' : 'light';
-        localStorage.setItem('theme', theme);
-        applyTheme();
+        isDarkMode.value = !isDarkMode.value
+        const theme = isDarkMode.value ? 'dark' : 'light'
+        localStorage.setItem('theme', theme)
+        applyTheme()
     }
 
     function applyTheme() {
-        const themeToken = isDarkMode.value ? 'yellowdark' : 'bumblebee';
-        document.documentElement.setAttribute('data-theme', themeToken);
-        document.documentElement.classList.toggle('dark', isDarkMode.value);
-        applyCustomColors();
+        const themeToken = isDarkMode.value ? 'yellowdark' : 'bumblebee'
+        document.documentElement.setAttribute('data-theme', themeToken)
+        document.documentElement.classList.toggle('dark', isDarkMode.value)
+        applyCustomColors()
     }
 
     function applyCustomColors() {
         if (!isDarkMode.value) {
             // In light mode, light theme defaults take precedence
-            document.body.style.setProperty('--color-background', '#FAF6EC');
-            document.body.style.setProperty('--color-primary', '#1C1917');
-            document.body.style.setProperty('--color-accent', '#EAB308');
+            document.body.style.setProperty('--color-background', '#FAF6EC')
+            document.body.style.setProperty('--color-primary', '#1C1917')
+            document.body.style.setProperty('--color-accent', '#EAB308')
         } else {
-            document.body.style.setProperty('--color-background', settings.value.color_background || '#282525');
-            document.body.style.setProperty('--color-primary', settings.value.color_primary || '#d9d9d9');
-            document.body.style.setProperty('--color-accent', settings.value.color_accent || '#50fbc2');
+            document.body.style.setProperty(
+                '--color-background',
+                settings.value.color_background ||
+                    DEFAULT_SETTINGS.color_background
+            )
+            document.body.style.setProperty(
+                '--color-primary',
+                settings.value.color_primary || DEFAULT_SETTINGS.color_primary
+            )
+            document.body.style.setProperty(
+                '--color-accent',
+                settings.value.color_accent || DEFAULT_SETTINGS.color_accent
+            )
+        }
+    }
+
+    function previewCustomColors(colors) {
+        if (!isDarkMode.value || !colors) return
+        const mappings = [
+            ['--color-background', colors.color_background],
+            ['--color-primary', colors.color_primary],
+            ['--color-accent', colors.color_accent],
+        ]
+        for (const [cssVar, value] of mappings) {
+            if (isValidHexColor(value)) {
+                document.body.style.setProperty(cssVar, value.trim())
+            }
         }
     }
 
     function setSettings(newSettings) {
-        if (!newSettings) return;
-        settings.value = { ...settings.value, ...newSettings };
-        applyCustomColors();
+        if (!newSettings) return
+        settings.value = { ...settings.value, ...newSettings }
+        applyCustomColors()
     }
 
     function setAlbums(newAlbums) {
-        albums.value = Array.isArray(newAlbums) ? newAlbums : [];
+        albums.value = Array.isArray(newAlbums) ? newAlbums : []
     }
 
     function setActiveAlbumId(albumId) {
-        settings.value = { ...settings.value, active_album: albumId || '' };
+        settings.value = { ...settings.value, active_album: albumId || '' }
     }
 
     async function fetchSettingsAndAlbums() {
-        if (pendingFetch) return pendingFetch;
+        if (pendingFetch) return pendingFetch
         pendingFetch = (async () => {
             try {
-                const res = await pb.send('/api/custom/settings', { method: 'GET' });
+                const res = await pb.send('/api/custom/settings', {
+                    method: 'GET',
+                })
                 if (res.settings) {
-                    setSettings(res.settings);
+                    setSettings(res.settings)
                 }
                 if (res.albums) {
-                    setAlbums(res.albums);
+                    setAlbums(res.albums)
                 }
-                return res;
+                return res
             } finally {
-                pendingFetch = null;
+                pendingFetch = null
             }
-        })();
-        return pendingFetch;
+        })()
+        return pendingFetch
     }
 
     async function postSettingsAction(action, payload = {}) {
         return await pb.send('/api/custom/settings', {
             method: 'POST',
             body: { action, ...payload },
-        });
+        })
     }
 
     return {
@@ -115,11 +123,12 @@ export const useSettingsStore = defineStore('settings', () => {
         toggleTheme,
         applyTheme,
         applyCustomColors,
+        previewCustomColors,
         setSettings,
         setAlbums,
         setActiveAlbumId,
         fetchSettingsAndAlbums,
         postSettingsAction,
         resetSettings,
-    };
-});
+    }
+})

@@ -1,7 +1,7 @@
-import { createRouter, createWebHistory } from 'vue-router';
-import { pb } from '@/lib/pocketbase';
+import { createRouter, createWebHistory } from 'vue-router'
+import { pb } from '@/lib/pocketbase'
 
-import SlideshowView from '@/views/SlideshowView.vue';
+import SlideshowView from '@/views/SlideshowView.vue'
 
 const routes = [
     {
@@ -50,23 +50,23 @@ const routes = [
         path: '/:pathMatch(.*)*',
         redirect: '/',
     },
-];
+]
 
 const router = createRouter({
     history: createWebHistory(),
     routes,
-});
+})
 
 router.beforeEach((to) => {
-    const isAuthed = pb.authStore.isValid && !!pb.authStore.model;
+    const isAuthed = pb.authStore.isValid && !!pb.authStore.model
 
     if (to.meta.requiresAuth && !isAuthed) {
-        return { path: '/login', query: { redirect: to.fullPath } };
+        return { path: '/login', query: { redirect: to.fullPath } }
     }
     if (to.meta.guestOnly && isAuthed) {
-        return '/';
+        return '/'
     }
-    return true;
-});
+    return true
+})
 
-export default router;
+export default router

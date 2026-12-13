@@ -4,11 +4,19 @@
 
 @layer base {
     body {
-        font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        font-family:
+            'Inter',
+            system-ui,
+            -apple-system,
+            BlinkMacSystemFont,
+            'Segoe UI',
+            sans-serif;
         background-color: var(--color-background, #282525);
         color: var(--color-primary, #d9d9d9);
         background-attachment: fixed;
-        transition: background-color 0.3s ease, color 0.3s ease;
+        transition:
+            background-color 0.3s ease,
+            color 0.3s ease;
         -ms-overflow-style: none;
         scrollbar-width: none;
     }
@@ -19,11 +27,11 @@
     }
 
     html:not(.dark) body {
-        --color-background: #FAF6EC !important;
-        --color-primary: #1C1917 !important;
-        --color-accent: #EAB308 !important;
-        background-color: #FAF6EC !important;
-        color: #1C1917 !important;
+        --color-background: #faf6ec !important;
+        --color-primary: #1c1917 !important;
+        --color-accent: #eab308 !important;
+        background-color: #faf6ec !important;
+        color: #1c1917 !important;
     }
 
     .script-font {

@@ -4,16 +4,16 @@
  */
 
 const TABLES = {
-    USERS: 'users'
-};
+    USERS: 'users',
+}
 
 const COLS = {
     ID: 'id',
     NAME: 'name',
     USERNAME: 'username',
     AVATAR: 'avatar',
-    SHORTHAND: 'shortHand'
-};
+    SHORTHAND: 'shortHand',
+}
 
 module.exports = {
     TABLES,
@@ -28,7 +28,20 @@ module.exports = {
         if (!date) return '-'
         const d = new Date(date)
         if (isNaN(d.getTime())) return '-'
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+        const months = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+        ]
         const month = months[d.getMonth()]
         const day = d.getDate().toString().padStart(2, '0')
         const year = d.getFullYear()
@@ -44,7 +57,8 @@ module.exports = {
     getParam: function (context, key) {
         if (context.params && context.params[key]) return context.params[key]
         if (context.query && context.query[key]) return context.query[key]
-        if (typeof context.queryParam === 'function') return context.queryParam(key)
+        if (typeof context.queryParam === 'function')
+            return context.queryParam(key)
         return null
     },
 
@@ -79,5 +93,5 @@ module.exports = {
         const client = context.pb({ request })
         const user = client.authStore.model
         return { client, user }
-    }
+    },
 }

@@ -1,5 +1,9 @@
 <template>
-    <div class="toast toast-end toast-bottom z-[200] pointer-events-auto" aria-live="polite" role="status">
+    <div
+        class="toast toast-end toast-bottom pointer-events-auto z-[200]"
+        aria-live="polite"
+        role="status"
+    >
         <transition-group
             enter-active-class="transition duration-300 ease-out"
             enter-from-class="transform translate-y-4 opacity-0"
@@ -11,14 +15,17 @@
             <div
                 v-for="toast in toastStore.toasts"
                 :key="toast.id"
-                :class="['alert shadow-lg flex items-center justify-between gap-3 text-sm py-2 px-4 rounded-xl', alertClass(toast.type)]"
+                :class="[
+                    'alert flex items-center justify-between gap-3 rounded-xl px-4 py-2 text-sm shadow-lg',
+                    alertClass(toast.type),
+                ]"
             >
                 <span>{{ toast.message }}</span>
                 <button
                     type="button"
                     aria-label="Close notification"
                     @click="toastStore.removeToast(toast.id)"
-                    class="btn btn-ghost btn-xs btn-circle text-current hover:bg-black/10"
+                    class="btn btn-circle btn-ghost btn-xs text-current hover:bg-black/10"
                 >
                     ✕
                 </button>
@@ -28,14 +35,14 @@
 </template>
 
 <script setup>
-import { useToastStore } from '@/stores/toast';
+import { useToastStore } from '@/stores/toast'
 
-const toastStore = useToastStore();
+const toastStore = useToastStore()
 
 function alertClass(type) {
-    if (type === 'success') return 'alert-success text-success-content';
-    if (type === 'warning') return 'alert-warning text-warning-content';
-    if (type === 'error') return 'alert-error text-error-content';
-    return 'alert-info text-info-content';
+    if (type === 'success') return 'alert-success text-success-content'
+    if (type === 'warning') return 'alert-warning text-warning-content'
+    if (type === 'error') return 'alert-error text-error-content'
+    return 'alert-info text-info-content'
 }
 </script>

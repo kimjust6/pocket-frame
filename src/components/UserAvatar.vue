@@ -38,5 +38,5 @@ defineProps({
         type: String,
         default: 'bg-neutral text-xl text-neutral-content',
     },
-});
+})
 </script>
