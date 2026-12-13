@@ -41,7 +41,7 @@
                                 <input
                                     id="profile-avatar"
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/jpeg,image/png,image/webp,image/gif"
                                     @change="onFileChange"
                                     class="file-input file-input-bordered file-input-sm w-full max-w-xs"
                                 />
@@ -62,6 +62,7 @@
                                 id="profile-name"
                                 v-model="form.name"
                                 type="text"
+                                maxlength="255"
                                 placeholder="Your Name"
                                 class="input input-sm input-bordered w-full bg-base-100"
                             />
@@ -83,6 +84,7 @@
                                     id="profile-handle"
                                     v-model="form.shortHand"
                                     type="text"
+                                    maxlength="64"
                                     placeholder="handle"
                                     class="input input-sm input-bordered w-full bg-base-100 pl-7"
                                 />
@@ -100,6 +102,7 @@
                                 id="profile-bio"
                                 v-model="form.bio"
                                 rows="3"
+                                maxlength="1000"
                                 placeholder="Tell us something about yourself..."
                                 class="textarea textarea-bordered w-full bg-base-100 text-sm"
                             ></textarea>
@@ -175,18 +178,34 @@ function revokePreviewUrl() {
     }
 }
 
+function resetFileSelection(inputEl) {
+    selectedFile = null
+    revokePreviewUrl()
+    previewAvatarUrl.value = ''
+    if (inputEl) inputEl.value = ''
+}
+
+const ALLOWED_AVATAR_TYPES = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+])
+
 function onFileChange(e) {
     const file = e.target.files && e.target.files[0]
     if (!file) return
-    if (!file.type || !file.type.startsWith('image/')) {
-        toastStore.warning('Please select a valid image file.')
-        e.target.value = ''
+    if (!file.type || !ALLOWED_AVATAR_TYPES.has(file.type)) {
+        toastStore.warning(
+            'Please select a PNG, JPEG, WebP, or GIF image file.'
+        )
+        resetFileSelection(e.target)
         return
     }
     const maxBytes = 5 * 1024 * 1024
     if (file.size > maxBytes) {
         toastStore.warning('Avatar image must be 5MB or smaller.')
-        e.target.value = ''
+        resetFileSelection(e.target)
         return
     }
     selectedFile = file

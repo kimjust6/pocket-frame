@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 
@@ -11,8 +11,12 @@ export function useAuthActions() {
 
     const isLoading = ref(false)
     const isGoogleLoading = ref(false)
+    const isAnyLoading = computed(
+        () => isLoading.value || isGoogleLoading.value
+    )
 
     async function handleGoogleAuth() {
+        if (isAnyLoading.value) return
         isGoogleLoading.value = true
         try {
             await authStore.startGoogleOAuth()
@@ -25,6 +29,7 @@ export function useAuthActions() {
     }
 
     async function runEmailAuth(action, fallbackErrorMessage) {
+        if (isAnyLoading.value) return false
         isLoading.value = true
         try {
             await action()
@@ -40,6 +45,7 @@ export function useAuthActions() {
     return {
         isLoading,
         isGoogleLoading,
+        isAnyLoading,
         handleGoogleAuth,
         runEmailAuth,
     }

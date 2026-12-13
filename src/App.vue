@@ -10,15 +10,18 @@
 
 <script setup>
 import { onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Header from '@/components/Header.vue'
 import Toast from '@/components/Toast.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useAuthStore } from '@/stores/auth'
+import { useToastStore } from '@/stores/toast'
 
 const route = useRoute()
+const router = useRouter()
 const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
+const toastStore = useToastStore()
 
 onMounted(() => {
     settingsStore.initTheme()
@@ -30,7 +33,15 @@ watch(
         if (authed) {
             try {
                 await settingsStore.fetchSettingsAndAlbums()
-            } catch (e) {}
+            } catch (e) {
+                if (e?.status === 401) {
+                    authStore.logout()
+                    router.replace('/login')
+                } else {
+                    console.error('[App] Failed to load settings:', e)
+                    toastStore.error(e?.message || 'Failed to load settings.')
+                }
+            }
         } else {
             settingsStore.resetSettings()
         }

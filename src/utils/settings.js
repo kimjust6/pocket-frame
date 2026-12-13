@@ -24,7 +24,7 @@ export function isValidHexColor(value) {
     )
 }
 
-export function parseIntWithDefault(value, fallback, minValue) {
+export function parseIntWithDefault(value, fallback, minValue, maxValue) {
     if (value === null || value === undefined || value === '') return fallback
     const parsed = parseInt(value, 10)
     if (
@@ -32,6 +32,9 @@ export function parseIntWithDefault(value, fallback, minValue) {
         (typeof minValue === 'number' && parsed < minValue)
     ) {
         return fallback
+    }
+    if (typeof maxValue === 'number' && parsed > maxValue) {
+        return maxValue
     }
     return parsed
 }

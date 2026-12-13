@@ -5,6 +5,7 @@
         subtitle="Sign in to manage your photo frame."
         google-label="Continue with Google"
         :is-google-loading="isGoogleLoading"
+        :is-disabled="isAnyLoading"
         alt-route="/register"
         alt-label="Create account →"
         legal-text="By signing in, you agree to our Terms of Service and Privacy Policy."
@@ -18,7 +19,7 @@
             />
             <button
                 type="submit"
-                :disabled="isLoading"
+                :disabled="isAnyLoading"
                 class="btn btn-primary btn-sm mt-2 w-full rounded-lg font-bold text-primary-content"
             >
                 <span
@@ -44,8 +45,13 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const toastStore = useToastStore()
-const { isLoading, isGoogleLoading, handleGoogleAuth, runEmailAuth } =
-    useAuthActions()
+const {
+    isLoading,
+    isGoogleLoading,
+    isAnyLoading,
+    handleGoogleAuth,
+    runEmailAuth,
+} = useAuthActions()
 
 const email = ref('')
 const password = ref('')

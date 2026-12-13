@@ -10,7 +10,7 @@ function parseShareInfo(urlValue) {
     const normalized = validation.normalizeHttpUrl(urlValue)
     if (!normalized) return null
     const match = normalized.match(
-        /^(https?:\/\/[^\/]+)\/share\/([^\/\?]+)(?:\?.*)?$/
+        /^(https?:\/\/[^\/]+(?:\/[^\/?#]+)*?)\/share\/([^\/?#]+)\/?(?:\?[^#]*)?(?:#.*)?$/
     )
     if (!match) return null
     const origin = match[1]
@@ -18,16 +18,28 @@ function parseShareInfo(urlValue) {
     let atToken = ''
     const atMatch = normalized.match(/[?&]at=([^&]+)/)
     if (atMatch) {
-        atToken = decodeURIComponent(atMatch[1])
+        try {
+            atToken = decodeURIComponent(atMatch[1])
+        } catch (err) {
+            atToken = atMatch[1]
+        }
     }
     return { origin, shareKey, atToken }
 }
 
-function collectAssetIds(value, bucket) {
-    if (!value || typeof value !== 'object') return
+function collectAssetIds(value, bucket, depth = 0) {
+    if (
+        depth > 20 ||
+        bucket.length >= MAX_TIMELINE_ASSETS ||
+        !value ||
+        typeof value !== 'object'
+    ) {
+        return
+    }
     if (Array.isArray(value)) {
         for (let i = 0; i < value.length; i++) {
-            collectAssetIds(value[i], bucket)
+            if (bucket.length >= MAX_TIMELINE_ASSETS) break
+            collectAssetIds(value[i], bucket, depth + 1)
         }
         return
     }
@@ -45,7 +57,8 @@ function collectAssetIds(value, bucket) {
     }
     const keys = Object.keys(value)
     for (let i = 0; i < keys.length; i++) {
-        collectAssetIds(value[keys[i]], bucket)
+        if (bucket.length >= MAX_TIMELINE_ASSETS) break
+        collectAssetIds(value[keys[i]], bucket, depth + 1)
     }
 }
 
@@ -106,8 +119,9 @@ function fetchOgImageFallback(urlValue, log = () => {}) {
         })
         if (res.statusCode === 200 && res.raw) {
             const ogImage = validation.extractMetaContent(res.raw, 'og:image')
-            if (ogImage) {
-                return [ogImage]
+            const safeOgImage = validation.normalizeHttpUrl(ogImage)
+            if (safeOgImage) {
+                return [safeOgImage]
             }
         }
     } catch (err) {
@@ -119,22 +133,23 @@ function fetchOgImageFallback(urlValue, log = () => {}) {
 function fetchTimelineAssets(info, albumId) {
     const assetIds = []
     const encodedKey = encodeURIComponent(info.shareKey)
+    const encodedAlbumId = encodeURIComponent(albumId)
     const atQuery = info.atToken
         ? `&at=${encodeURIComponent(info.atToken)}`
         : ''
     try {
-        const bucketsUrl = `${info.origin}/api/timeline/buckets?key=${encodedKey}&albumId=${albumId}${atQuery}`
+        const bucketsUrl = `${info.origin}/api/timeline/buckets?key=${encodedKey}&albumId=${encodedAlbumId}${atQuery}`
         const buckets = http.fetchJson(
             bucketsUrl,
             { accept: 'application/json' },
             10
         )
-        if (buckets) {
+        if (Array.isArray(buckets)) {
             let totalCount = 0
             for (const bucket of buckets) {
                 if (totalCount >= MAX_TIMELINE_ASSETS) break
                 try {
-                    const bucketUrl = `${info.origin}/api/timeline/bucket?key=${encodedKey}&albumId=${albumId}&timeBucket=${encodeURIComponent(bucket.timeBucket)}${atQuery}`
+                    const bucketUrl = `${info.origin}/api/timeline/bucket?key=${encodedKey}&albumId=${encodedAlbumId}&timeBucket=${encodeURIComponent(bucket.timeBucket)}${atQuery}`
                     const bucketJson = http.fetchJson(
                         bucketUrl,
                         { accept: 'application/json' },
@@ -145,6 +160,7 @@ function fetchTimelineAssets(info, albumId) {
                         const isImageArray = bucketJson.isImage || []
                         const durationArray = bucketJson.duration || []
                         for (let i = 0; i < ids.length; i++) {
+                            if (assetIds.length >= MAX_TIMELINE_ASSETS) break
                             const isImg = isImageArray[i] !== false
                             const durMs = Number(durationArray[i]) || 0
                             assetIds.push({
@@ -153,7 +169,7 @@ function fetchTimelineAssets(info, albumId) {
                                 duration: durMs ? Math.round(durMs / 1000) : 0,
                             })
                         }
-                        totalCount += ids.length
+                        totalCount = assetIds.length
                     }
                 } catch (bErr) {}
             }
@@ -166,10 +182,13 @@ function fetchImmichAssets(shareUrl, settings, log = () => {}) {
     const info = parseShareInfo(shareUrl)
     if (!info) return null
 
-    const cacheKey = info.shareKey
+    const cacheTtlMs = cache.getCacheTtlMs(settings)
+    const userScope = (settings && settings.user) || ''
+    const cacheKey = $security.md5(
+        `${userScope}|${cacheTtlMs}|${info.origin}|${info.shareKey}|${info.atToken || ''}`
+    )
     const cached = cache.readCacheEntry(cacheKey)
     const now = Date.now()
-    const cacheTtlMs = cache.getCacheTtlMs(settings)
 
     if (
         cached &&

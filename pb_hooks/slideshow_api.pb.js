@@ -11,7 +11,7 @@ routerAdd('GET', '/api/custom/slideshow', (e) => {
     const fallbackProviders = require(__hooks + '/lib/fallback_providers.js')
     const slides = require(__hooks + '/lib/slides.js')
 
-    const user = settingsRepo.getAuthUser(e)
+    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -34,41 +34,42 @@ routerAdd('GET', '/api/custom/slideshow', (e) => {
     let shareInfo = null
     const shareUrl = settings.search_engine || ''
 
+    const hasFallbacks =
+        settings.fallback_urls && settings.fallback_urls.length > 0
+
     if (shareUrl) {
-        const immichResult = immich.fetchImmichAssets(shareUrl, settings)
-        if (immichResult) {
-            shareInfo = immichResult.shareInfo
-            if (immichResult.albumName) albumName = immichResult.albumName
-            if (immichResult.assets.length > 0) {
-                rawAssets = immichResult.assets
-                statusText = immichResult.statusText
+        try {
+            const immichResult = immich.fetchImmichAssets(shareUrl, settings)
+            if (immichResult) {
+                shareInfo = immichResult.shareInfo
+                if (immichResult.albumName) albumName = immichResult.albumName
+                if (immichResult.assets.length > 0) {
+                    rawAssets = immichResult.assets
+                    statusText = immichResult.statusText
+                }
             }
+        } catch (err) {
+            console.error('[slideshow_api] Error fetching Immich assets:', err)
         }
     }
 
-    if (
-        rawAssets.length === 0 &&
-        settings.fallback_urls &&
-        settings.fallback_urls.length > 0
-    ) {
-        const fallbackResult = fallbackProviders.fetchFallbackAssets(
-            settings.fallback_urls,
-            settings
-        )
-        if (fallbackResult) {
-            rawAssets = fallbackResult.assets
-            albumName = fallbackResult.albumName
-            statusText = fallbackResult.statusText
+    if (rawAssets.length === 0 && hasFallbacks) {
+        try {
+            const fallbackResult = fallbackProviders.fetchFallbackAssets(
+                settings.fallback_urls,
+                settings
+            )
+            if (fallbackResult) {
+                rawAssets = fallbackResult.assets
+                albumName = fallbackResult.albumName
+                statusText = fallbackResult.statusText
+            }
+        } catch (err) {
+            console.error(
+                '[slideshow_api] Error fetching fallback assets:',
+                err
+            )
         }
-    }
-
-    if (rawAssets.length === 0 && !statusText.includes('fallback')) {
-        statusText =
-            settings.fallback_urls &&
-            settings.fallback_urls.length > 0 &&
-            !shareUrl
-                ? 'Unable to load images from fallback albums.'
-                : 'No valid Immich share URL configured.'
     }
 
     if (rawAssets.length > 0) {
@@ -83,8 +84,14 @@ routerAdd('GET', '/api/custom/slideshow', (e) => {
             }))
             statusText = 'Loaded preview image from Immich.'
         } else {
-            statusText = 'Unable to load images from Immich.'
+            statusText = hasFallbacks
+                ? 'Unable to load images from Immich or fallback albums.'
+                : 'Unable to load images from Immich.'
         }
+    } else {
+        statusText = hasFallbacks
+            ? 'Unable to load images from fallback albums.'
+            : 'No valid Immich share URL configured.'
     }
 
     images = slides.formatSlideAssets(images, shareInfo)
@@ -103,7 +110,7 @@ routerAdd('GET', '/api/custom/settings', (e) => {
     const validation = require(__hooks + '/lib/validation.js')
     const settingsRepo = require(__hooks + '/lib/settings_repo.js')
 
-    const user = settingsRepo.getAuthUser(e)
+    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -140,7 +147,8 @@ routerAdd('GET', '/api/custom/settings', (e) => {
             })
         }
     } catch (err) {
-        return e.json(500, { error: err.message })
+        console.error('[slideshow_api] Error loading settings:', err)
+        return e.json(500, { error: 'Failed to load settings' })
     }
 
     return e.json(200, { settings, albums })
@@ -151,7 +159,7 @@ routerAdd('POST', '/api/custom/settings', (e) => {
     const validation = require(__hooks + '/lib/validation.js')
     const settingsRepo = require(__hooks + '/lib/settings_repo.js')
 
-    const user = settingsRepo.getAuthUser(e)
+    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -171,36 +179,40 @@ routerAdd('POST', '/api/custom/settings', (e) => {
         'autoplay_fullscreen',
     ]
     const INT_FIELDS = [
-        { key: 'latest_pin_count', fallback: 6, min: 0 },
-        { key: 'slide_interval', fallback: 7, min: 1 },
-        { key: 'video_repeat_threshold', fallback: 5, min: 0 },
-        { key: 'video_repeat_count', fallback: 3, min: 1 },
-        { key: 'cache_ttl', fallback: 604800, min: 1 },
+        { key: 'latest_pin_count', fallback: 6, min: 0, max: 100 },
+        { key: 'slide_interval', fallback: 7, min: 1, max: 3600 },
+        { key: 'video_repeat_threshold', fallback: 5, min: 0, max: 60 },
+        { key: 'video_repeat_count', fallback: 3, min: 1, max: 20 },
+        { key: 'cache_ttl', fallback: 604800, min: 1, max: 365 * 86400 },
     ]
 
     function applyAlbumFields(record, payload, isCreate) {
+        const cleanFallbacks =
+            payload.fallback_urls !== undefined
+                ? validation
+                      .parseFallbackUrls(payload.fallback_urls)
+                      .slice(0, 20)
+                : null
+
         if (isCreate) {
             const name =
                 typeof payload.name === 'string' && payload.name.trim()
-                    ? payload.name.trim()
+                    ? payload.name.trim().slice(0, 120)
                     : 'Untitled Album'
             record.set('name', name)
             record.set(
                 'immich_url',
                 typeof payload.immich_url === 'string'
-                    ? payload.immich_url.trim()
+                    ? payload.immich_url.trim().slice(0, 2048)
                     : ''
             )
             record.set(
                 'amazon_url',
                 typeof payload.amazon_url === 'string'
-                    ? payload.amazon_url.trim()
+                    ? payload.amazon_url.trim().slice(0, 2048)
                     : ''
             )
-            record.set(
-                'fallback_urls',
-                validation.parseFallbackUrls(payload.fallback_urls)
-            )
+            record.set('fallback_urls', cleanFallbacks || [])
             record.set(
                 'order',
                 validation.parseIntWithDefault(payload.order, 0, 0)
@@ -208,13 +220,13 @@ routerAdd('POST', '/api/custom/settings', (e) => {
             return
         }
         if (typeof payload.name === 'string' && payload.name.trim()) {
-            record.set('name', payload.name.trim())
+            record.set('name', payload.name.trim().slice(0, 120))
         }
         if (payload.immich_url !== undefined) {
             record.set(
                 'immich_url',
                 typeof payload.immich_url === 'string'
-                    ? payload.immich_url.trim()
+                    ? payload.immich_url.trim().slice(0, 2048)
                     : ''
             )
         }
@@ -222,15 +234,12 @@ routerAdd('POST', '/api/custom/settings', (e) => {
             record.set(
                 'amazon_url',
                 typeof payload.amazon_url === 'string'
-                    ? payload.amazon_url.trim()
+                    ? payload.amazon_url.trim().slice(0, 2048)
                     : ''
             )
         }
-        if (payload.fallback_urls !== undefined) {
-            record.set(
-                'fallback_urls',
-                validation.parseFallbackUrls(payload.fallback_urls)
-            )
+        if (cleanFallbacks !== null) {
+            record.set('fallback_urls', cleanFallbacks)
         }
     }
 
@@ -266,7 +275,8 @@ routerAdd('POST', '/api/custom/settings', (e) => {
                         validation.parseIntWithDefault(
                             body[field.key],
                             field.fallback,
-                            field.min
+                            field.min,
+                            field.max
                         )
                     )
                 }
@@ -294,7 +304,27 @@ routerAdd('POST', '/api/custom/settings', (e) => {
             const record = new Record(collection)
             record.set('user', user.id)
             applyAlbumFields(record, body, true)
-            $app.save(record)
+
+            settingsRepo.getOrCreateUserSettings(user.id)
+            $app.runInTransaction((txApp) => {
+                txApp.save(record)
+                const settingsRecords = txApp.findRecordsByFilter(
+                    'flame_settings',
+                    'user = {:user}',
+                    '',
+                    1,
+                    0,
+                    { user: user.id }
+                )
+                const settingsRec =
+                    settingsRecords && settingsRecords.length
+                        ? settingsRecords[0]
+                        : null
+                if (settingsRec && !settingsRec.getString('active_album')) {
+                    settingsRec.set('active_album', record.id)
+                    txApp.save(settingsRec)
+                }
+            })
             return e.json(200, { success: true, id: record.id })
         },
 
@@ -318,51 +348,75 @@ routerAdd('POST', '/api/custom/settings', (e) => {
             )
             if (!record) return e.json(403, { error: 'Forbidden' })
 
-            $app.delete(record)
-            const loaded = settingsRepo.getOrCreateUserSettings(user.id)
-            const settingsRecord = loaded.record
-            if (
-                settingsRecord &&
-                settingsRecord.getString('active_album') === body.album_id
-            ) {
-                const albums = $app.findRecordsByFilter(
-                    'flame_albums',
+            $app.runInTransaction((txApp) => {
+                txApp.delete(record)
+                const settingsRecords = txApp.findRecordsByFilter(
+                    'flame_settings',
                     'user = {:user}',
-                    'order,created',
+                    '',
                     1,
                     0,
                     { user: user.id }
                 )
-                settingsRecord.set(
-                    'active_album',
-                    albums && albums.length > 0 ? albums[0].id : null
-                )
-                $app.save(settingsRecord)
-            }
+                const settingsRecord =
+                    settingsRecords && settingsRecords.length
+                        ? settingsRecords[0]
+                        : null
+                if (
+                    settingsRecord &&
+                    settingsRecord.getString('active_album') === body.album_id
+                ) {
+                    const albums = txApp.findRecordsByFilter(
+                        'flame_albums',
+                        'user = {:user}',
+                        'order,created',
+                        1,
+                        0,
+                        { user: user.id }
+                    )
+                    settingsRecord.set(
+                        'active_album',
+                        albums && albums.length > 0 ? albums[0].id : null
+                    )
+                    txApp.save(settingsRecord)
+                }
+            })
             return e.json(200, { success: true })
         },
 
         swap_albums: () => {
             if (
-                body.ordered_ids &&
-                typeof body.ordered_ids.length === 'number' &&
-                body.ordered_ids.length > 0
+                Array.isArray(body.ordered_ids) &&
+                body.ordered_ids.length > 0 &&
+                body.ordered_ids.length <= 100
             ) {
+                const uniqueIds = Array.from(
+                    new Set(
+                        body.ordered_ids.filter(
+                            (id) => typeof id === 'string' && id.trim()
+                        )
+                    )
+                )
+                if (uniqueIds.length === 0) {
+                    return e.json(400, { error: 'Invalid ordered_ids' })
+                }
                 const recordsToUpdate = []
-                for (let idx = 0; idx < body.ordered_ids.length; idx++) {
+                for (let idx = 0; idx < uniqueIds.length; idx++) {
                     const rec = settingsRepo.findOwnedRecord(
                         'flame_albums',
-                        body.ordered_ids[idx],
+                        uniqueIds[idx],
                         user.id
                     )
                     if (!rec) return e.json(403, { error: 'Forbidden' })
                     recordsToUpdate.push({ rec, order: idx })
                 }
-                for (let idx = 0; idx < recordsToUpdate.length; idx++) {
-                    const item = recordsToUpdate[idx]
-                    item.rec.set('order', item.order)
-                    $app.save(item.rec)
-                }
+                $app.runInTransaction((txApp) => {
+                    for (let idx = 0; idx < recordsToUpdate.length; idx++) {
+                        const item = recordsToUpdate[idx]
+                        item.rec.set('order', item.order)
+                        txApp.save(item.rec)
+                    }
+                })
                 return e.json(200, { success: true })
             }
 
@@ -386,8 +440,10 @@ routerAdd('POST', '/api/custom/settings', (e) => {
                 'order',
                 validation.parseIntWithDefault(body.albumB_order, 0, 0)
             )
-            $app.save(albumA)
-            $app.save(albumB)
+            $app.runInTransaction((txApp) => {
+                txApp.save(albumA)
+                txApp.save(albumB)
+            })
             return e.json(200, { success: true })
         },
 
@@ -412,12 +468,17 @@ routerAdd('POST', '/api/custom/settings', (e) => {
     }
 
     try {
-        const handler = actionHandlers[action]
+        const handler =
+            typeof action === 'string' &&
+            Object.prototype.hasOwnProperty.call(actionHandlers, action)
+                ? actionHandlers[action]
+                : null
         if (!handler) {
             return e.json(400, { error: 'Unknown action: ' + action })
         }
         return handler()
     } catch (err) {
-        return e.json(500, { error: err.message })
+        console.error('[slideshow_api] Error processing settings action:', err)
+        return e.json(500, { error: 'Failed to process settings action' })
     }
 })

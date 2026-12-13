@@ -13,24 +13,8 @@ function getAuthUser(e) {
         if (authHeader) {
             const token = authHeader.replace(/^Bearer\s+/i, '').trim()
             if (token) {
-                const user = $app.findAuthRecordByToken(token)
-                if (user) return user
-            }
-        }
-    } catch (err) {}
-
-    // Try pb_auth cookie
-    try {
-        const cookie = e.request.cookie('pb_auth')
-        if (cookie && cookie.value) {
-            let val = cookie.value
-            try {
-                val = decodeURIComponent(val)
-            } catch (decodeErr) {}
-            const parsed = JSON.parse(val)
-            if (parsed && parsed.token) {
-                const user = $app.findAuthRecordByToken(parsed.token)
-                if (user) return user
+                const user = $app.findAuthRecordByToken(token, 'auth')
+                if (user && user.collection().name === 'users') return user
             }
         }
     } catch (err) {}
@@ -125,28 +109,33 @@ function getOrCreateUserSettings(userId) {
         latest_pin_count: validation.parseIntWithDefault(
             record.getInt('latest_pin_count'),
             6,
-            0
+            0,
+            100
         ),
         slide_interval: validation.parseIntWithDefault(
             record.getInt('slide_interval'),
             7,
-            1
+            1,
+            3600
         ),
         video_repeat_threshold: validation.parseIntWithDefault(
             record.getInt('video_repeat_threshold'),
             5,
-            0
+            0,
+            60
         ),
         video_repeat_count: validation.parseIntWithDefault(
             record.getInt('video_repeat_count'),
             3,
-            1
+            1,
+            20
         ),
         autoplay_fullscreen: record.getBool('autoplay_fullscreen'),
         cache_ttl: validation.parseIntWithDefault(
             record.getInt('cache_ttl'),
             604800,
-            1
+            1,
+            365 * 86400
         ),
     }
 
@@ -199,6 +188,12 @@ function resolveActiveAlbum(userId, record, settings) {
         )
         settings.albumName = activeAlbum.getString('name') || ''
         settings.active_album = activeAlbum.id
+    } else {
+        settings.search_engine = ''
+        settings.fallback_url = ''
+        settings.fallback_urls = []
+        settings.albumName = ''
+        settings.active_album = ''
     }
 }
 

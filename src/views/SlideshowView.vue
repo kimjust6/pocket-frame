@@ -20,6 +20,8 @@
                 :src="currentImage.url"
                 :alt="`Slide ${currentIndex + 1}`"
                 fetchpriority="high"
+                @load="onImageLoad"
+                @error="onImageError"
                 class="relative z-10 h-full w-full object-contain"
                 referrerpolicy="no-referrer"
             />
@@ -33,7 +35,7 @@
                 muted
                 playsinline
                 :controls="showControls && userInteracted"
-                @canplay="onVideoCanPlay"
+                @canplay="handleVideoCanPlay"
                 @ended="onVideoEnded"
                 @error="onVideoError"
                 class="pointer-events-auto relative z-10 h-full w-full object-contain"
@@ -115,6 +117,9 @@
                         type="button"
                         @click="toggleFullscreen"
                         class="flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-white opacity-90 shadow-lg drop-shadow-sm backdrop-blur-md transition-all hover:border-white hover:bg-white/10"
+                        :aria-label="
+                            isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'
+                        "
                         title="Toggle Fullscreen"
                     >
                         <svg
@@ -169,6 +174,7 @@
                     type="button"
                     @click="nav.action"
                     class="flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-black/40 text-white shadow-lg backdrop-blur-md transition-all hover:bg-black/60 active:scale-95"
+                    :aria-label="nav.title"
                     :title="nav.title"
                 >
                     <svg
@@ -251,7 +257,9 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { pb } from '@/lib/pocketbase'
+import { useAuthStore } from '@/stores/auth'
 import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toast'
 import { useAutoHideControls } from '@/composables/useAutoHideControls'
@@ -259,6 +267,8 @@ import { useFullscreen } from '@/composables/useFullscreen'
 import { useSwipe } from '@/composables/useSwipe'
 import { useSlideshowVideo } from '@/composables/useSlideshowVideo'
 
+const router = useRouter()
+const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
@@ -281,7 +291,9 @@ const showKioskOverlay = computed(
 
 let isUnmounted = false
 let slideTimerId = null
+let errorRetryTimerId = null
 let slideIntervalMs = 7000
+let consecutiveImageErrors = 0
 const videoRepeatThreshold = ref(5)
 const videoRepeatCount = ref(3)
 
@@ -306,24 +318,32 @@ const {
     currentSlide: currentImage,
     repeatThreshold: videoRepeatThreshold,
     repeatCount: videoRepeatCount,
+    userInteracted,
     onAdvance: nextImage,
     onError: () => {
-        if (images.value.length > 1) {
-            nextImage()
-        } else {
-            statusText.value = 'Unable to play video.'
-        }
+        onMediaError('Unable to play video.')
     },
 })
 
 const { onTouchStart, onTouchMove, onTouchEnd } = useSwipe({
-    onSwipeLeft: nextImage,
-    onSwipeRight: prevImage,
+    onSwipeLeft: () => {
+        consecutiveImageErrors = 0
+        nextImage()
+    },
+    onSwipeRight: () => {
+        consecutiveImageErrors = 0
+        prevImage()
+    },
 })
 
 function handleTouchStart(e) {
-    onTouchStart(e);
-    keepControlsAlive();
+    onTouchStart(e)
+    keepControlsAlive()
+}
+
+function handleVideoCanPlay(e) {
+    consecutiveImageErrors = 0
+    onVideoCanPlay(e)
 }
 
 const navButtons = [
@@ -333,7 +353,10 @@ const navButtons = [
         slideClass: '-translate-x-8 opacity-0',
         title: 'Previous Slide',
         iconPath: 'M15 19l-7-7 7-7',
-        action: prevImage,
+        action: () => {
+            consecutiveImageErrors = 0
+            prevImage()
+        },
     },
     {
         direction: 'next',
@@ -341,7 +364,10 @@ const navButtons = [
         slideClass: 'translate-x-8 opacity-0',
         title: 'Next Slide',
         iconPath: 'M9 5l7 7-7 7',
-        action: nextImage,
+        action: () => {
+            consecutiveImageErrors = 0
+            nextImage()
+        },
     },
 ]
 
@@ -385,11 +411,46 @@ function prevImage() {
     goToSlide(-1)
 }
 
-async function enterKioskMode() {
-    const entered = await toggleFullscreen()
-    if (!entered) {
-        dismissedKioskPrompt.value = true
+function onImageLoad() {
+    consecutiveImageErrors = 0
+}
+
+function scheduleErrorRetry() {
+    if (!errorRetryTimerId && !isUnmounted) {
+        errorRetryTimerId = setTimeout(() => {
+            errorRetryTimerId = null
+            consecutiveImageErrors = 0
+            if (!isUnmounted) {
+                loadSlideshowData()
+            }
+        }, 30000)
     }
+}
+
+function onMediaError(singleItemMessage) {
+    consecutiveImageErrors++
+    if (
+        images.value.length > 1 &&
+        consecutiveImageErrors < images.value.length
+    ) {
+        nextImage()
+    } else {
+        if (slideTimerId) clearTimeout(slideTimerId)
+        statusText.value =
+            images.value.length === 1
+                ? singleItemMessage
+                : 'Unable to load media. Retrying...'
+        scheduleErrorRetry()
+    }
+}
+
+function onImageError() {
+    onMediaError('Unable to load image. Retrying...')
+}
+
+async function enterKioskMode() {
+    dismissedKioskPrompt.value = true
+    await toggleFullscreen()
 }
 
 function dismissKioskOverlay() {
@@ -417,15 +478,22 @@ watch(showKioskOverlay, (showing) => {
 
 function onKeyDown(e) {
     if (e.key === 'ArrowRight' || e.key === 'Right') {
+        consecutiveImageErrors = 0
         nextImage()
         keepControlsAlive()
     } else if (e.key === 'ArrowLeft' || e.key === 'Left') {
+        consecutiveImageErrors = 0
         prevImage()
         keepControlsAlive()
     }
 }
 
 async function loadSlideshowData() {
+    if (errorRetryTimerId) {
+        clearTimeout(errorRetryTimerId)
+        errorRetryTimerId = null
+    }
+    consecutiveImageErrors = 0
     isLoading.value = true
     try {
         const res = await pb.send('/api/custom/slideshow', { method: 'GET' })
@@ -452,15 +520,23 @@ async function loadSlideshowData() {
         resetSlideTimer()
         preloadNext()
     } catch (err) {
-        statusText.value = 'Failed to load slideshow data.'
+        if (err?.status === 401) {
+            authStore.logout()
+            router.replace('/login')
+            return
+        }
+        statusText.value = 'Failed to load slideshow data. Retrying...'
         toastStore.error(err.message || 'Error loading slideshow.')
+        scheduleErrorRetry()
     } finally {
-        isLoading.value = false
+        if (!isUnmounted) {
+            isLoading.value = false
+        }
     }
 }
 
 onMounted(() => {
-    keepControlsAlive(true)
+    keepControlsAlive(true, false)
     window.addEventListener('keydown', onKeyDown)
     loadSlideshowData()
     startVideoWatchdog()
@@ -470,5 +546,6 @@ onUnmounted(() => {
     isUnmounted = true
     window.removeEventListener('keydown', onKeyDown)
     if (slideTimerId) clearTimeout(slideTimerId)
+    if (errorRetryTimerId) clearTimeout(errorRetryTimerId)
 })
 </script>

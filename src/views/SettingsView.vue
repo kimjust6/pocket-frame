@@ -57,8 +57,8 @@
                             <input
                                 type="color"
                                 :aria-label="`${field.label} picker`"
-                                v-model="form[field.key]"
-                                @input="previewColors"
+                                :value="toColorPickerHex(form[field.key])"
+                                @input="onColorPickerInput(field.key, $event)"
                                 class="h-8 w-10 cursor-pointer rounded border border-base-300 bg-transparent p-0"
                             />
                             <input
@@ -248,6 +248,22 @@ watch(
     { immediate: true }
 )
 
+function toColorPickerHex(value) {
+    if (typeof value !== 'string') return '#000000'
+    const hex = value.trim()
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) return hex
+    if (/^#[0-9a-fA-F]{3}$/.test(hex)) {
+        return `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`
+    }
+    if (/^#[0-9a-fA-F]{8}$/.test(hex)) return hex.slice(0, 7)
+    return '#000000'
+}
+
+function onColorPickerInput(key, event) {
+    form[key] = event.target.value
+    previewColors()
+}
+
 function previewColors() {
     settingsStore.previewCustomColors(form)
 }
@@ -308,24 +324,29 @@ async function performSave() {
             latest_pin_count: parseIntWithDefault(
                 form.latest_pin_count,
                 DEFAULT_SETTINGS.latest_pin_count,
-                0
+                0,
+                100
             ),
             slide_interval: parseIntWithDefault(
                 form.slide_interval,
                 DEFAULT_SETTINGS.slide_interval,
-                1
+                1,
+                3600
             ),
             video_repeat_threshold: parseIntWithDefault(
                 form.video_repeat_threshold,
                 DEFAULT_SETTINGS.video_repeat_threshold,
-                0
+                0,
+                60
             ),
             video_repeat_count: parseIntWithDefault(
                 form.video_repeat_count,
                 DEFAULT_SETTINGS.video_repeat_count,
-                1
+                1,
+                20
             ),
-            cache_ttl: parseIntWithDefault(cacheDaysInput.value, 7, 1) * 86400,
+            cache_ttl:
+                parseIntWithDefault(cacheDaysInput.value, 7, 1, 365) * 86400,
             active_album: settingsStore.settings.active_album || null,
         }
         await settingsStore.postSettingsAction('save_settings', {

@@ -55,11 +55,12 @@ function formatSlideAssets(images, shareInfo) {
             : ''
 
     return images.map((img) => {
-        if (shareInfo && img.id) {
+        if (shareInfo && typeof img.id === 'string' && img.id) {
+            const encodedId = encodeURIComponent(img.id)
             const url =
                 img.type === 'VIDEO'
-                    ? `${origin}/api/assets/${img.id}/video/playback?key=${shareKey}${atQuery}`
-                    : `${origin}/api/assets/${img.id}/thumbnail?key=${shareKey}&size=preview${atQuery}`
+                    ? `${origin}/api/assets/${encodedId}/video/playback?key=${shareKey}${atQuery}`
+                    : `${origin}/api/assets/${encodedId}/thumbnail?key=${shareKey}&size=preview${atQuery}`
             return {
                 url,
                 type: img.type,

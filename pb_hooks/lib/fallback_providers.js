@@ -5,12 +5,14 @@ const cache = require(__hooks + '/lib/cache.js')
 const http = require(__hooks + '/lib/http.js')
 
 const MAX_AMAZON_ASSETS = 5000
+// Amazon presigned tempLink URLs expire relatively quickly compared to general album cache_ttl
+const AMAZON_CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
 
 function parseAmazonShare(urlValue) {
     const normalized = validation.normalizeHttpUrl(urlValue)
     if (!normalized) return null
     const match = normalized.match(
-        /^(https?:\/\/[^\/]+)\/photos\/share\/([^\/\?]+)/
+        /^(https?:\/\/[^\/]+)\/photos\/share\/([^\/?#]+)/
     )
     if (!match) return null
     return {
@@ -52,8 +54,9 @@ function fetchAmazonPhotos(origin, shareId, log = () => {}) {
     }
 
     try {
+        const encodedShareId = encodeURIComponent(shareId)
         log('fetchAmazonPhotos: warming session by visiting share page...')
-        const sharePageUrl = `${origin}/photos/share/${shareId}?sort=sortOldestToNewest`
+        const sharePageUrl = `${origin}/photos/share/${encodedShareId}?sort=sortOldestToNewest`
         const sharePageRes = $http.send({
             url: sharePageUrl,
             method: 'GET',
@@ -70,14 +73,14 @@ function fetchAmazonPhotos(origin, shareId, log = () => {}) {
             headers['cookie'] = cookieHeader
         }
 
-        const shareUrl = `${origin}/drive/v1/shares/${shareId}?shareId=${shareId}&resourceVersion=V2&ContentType=JSON`
+        const shareUrl = `${origin}/drive/v1/shares/${encodedShareId}?shareId=${encodedShareId}&resourceVersion=V2&ContentType=JSON`
         const shareJson = http.fetchJson(shareUrl, headers, 10)
         if (!shareJson) return null
 
         const nodeInfoId = shareJson.nodeInfo && shareJson.nodeInfo.id
         if (!nodeInfoId) return null
 
-        const folderUrl = `${origin}/drive/v1/nodes/${nodeInfoId}/children?asset=ALL&limit=1&searchOnFamily=false&shareId=${shareId}&offset=0&resourceVersion=V2&ContentType=JSON`
+        const folderUrl = `${origin}/drive/v1/nodes/${encodeURIComponent(nodeInfoId)}/children?asset=ALL&limit=1&searchOnFamily=false&shareId=${encodedShareId}&offset=0&resourceVersion=V2&ContentType=JSON`
         const folderJson = http.fetchJson(folderUrl, headers, 10)
         if (!folderJson || !folderJson.data || !folderJson.data.length) {
             return null
@@ -90,7 +93,7 @@ function fetchAmazonPhotos(origin, shareId, log = () => {}) {
         let hasMore = true
 
         while (hasMore && images.length < MAX_AMAZON_ASSETS) {
-            const itemsUrl = `${origin}/drive/v1/nodes/${folderId}/children?asset=ALL&limit=${limit}&searchOnFamily=false&shareId=${shareId}&offset=${offset}&resourceVersion=V2&ContentType=JSON&tempLink=true`
+            const itemsUrl = `${origin}/drive/v1/nodes/${encodeURIComponent(folderId)}/children?asset=ALL&limit=${limit}&searchOnFamily=false&shareId=${encodedShareId}&offset=${offset}&resourceVersion=V2&ContentType=JSON&tempLink=true`
             const itemsJson = http.fetchJson(itemsUrl, headers, 15)
             if (!itemsJson || !itemsJson.data) {
                 break
@@ -110,8 +113,11 @@ function fetchAmazonPhotos(origin, shareId, log = () => {}) {
                         '/cdproxy/templink/',
                         '/v2/download/presigned/'
                     )
-                    const separator = presignedLink.includes('?') ? '&' : '?'
-                    const url = `${presignedLink}${separator}shareId=${shareId}`
+                    const safePresigned =
+                        validation.normalizeHttpUrl(presignedLink)
+                    if (!safePresigned) continue
+                    const separator = safePresigned.includes('?') ? '&' : '?'
+                    const url = `${safePresigned}${separator}shareId=${encodedShareId}`
                     images.push({ url, type, duration: 0 })
                 }
             }
@@ -192,19 +198,28 @@ function fetchFallbackAssets(fallbackUrls, settings, log = () => {}) {
     for (let i = 0; i < fallbackUrls.length; i++) {
         const url = fallbackUrls[i]
         if (!url) continue
+        const normalizedUrl = validation.normalizeHttpUrl(url)
+        if (!normalizedUrl) continue
+        const hostMatch = normalizedUrl.match(/^https?:\/\/([^\/:]+)/i)
+        const hostname = hostMatch ? hostMatch[1].toLowerCase() : ''
         const isAmazon =
-            url.includes('amazon.') || url.includes('/photos/share/')
+            validation.isAmazonHost(hostname) &&
+            /^https?:\/\/[^\/]+\/photos\/share\//i.test(normalizedUrl)
         const isGoogle =
-            url.includes('photos.google.com') ||
-            url.includes('photos.app.goo.gl')
+            /(^|\.)(photos\.google\.com|photos\.app\.goo\.gl)$/i.test(hostname)
 
         let cacheKey = ''
         let fetcher = null
 
+        const userScope = (settings && settings.user) || ''
         if (isAmazon) {
-            const amazonInfo = parseAmazonShare(url)
+            const amazonInfo = parseAmazonShare(normalizedUrl)
             if (amazonInfo) {
-                cacheKey = 'amz_' + amazonInfo.shareId
+                cacheKey =
+                    'amz_' +
+                    $security.md5(
+                        `${userScope}|${cacheTtlMs}|${amazonInfo.origin}|${amazonInfo.shareId}`
+                    )
                 fetcher = () => {
                     const payload = fetchAmazonPhotos(
                         amazonInfo.origin,
@@ -225,9 +240,9 @@ function fetchFallbackAssets(fallbackUrls, settings, log = () => {}) {
                 }
             }
         } else if (isGoogle) {
-            const urlMatch = url.match(/(https?:\/\/[^\s]+)/)
-            const cleanUrl = urlMatch ? urlMatch[1] : url
-            cacheKey = 'gphoto_' + $security.md5(cleanUrl)
+            const cleanUrl = normalizedUrl
+            cacheKey =
+                'gphoto_' + $security.md5(`${userScope}|${cacheTtlMs}|${cleanUrl}`)
             fetcher = () => fetchGooglePhotos(cleanUrl, log)
         }
 
@@ -235,6 +250,9 @@ function fetchFallbackAssets(fallbackUrls, settings, log = () => {}) {
 
         const cached = cache.readCacheEntry(cacheKey)
         const defaultName = isAmazon ? 'Amazon Photos' : 'Google Photos'
+        const effectiveTtlMs = isAmazon
+            ? Math.min(cacheTtlMs, AMAZON_CACHE_TTL_MS)
+            : cacheTtlMs
         if (
             cached &&
             cached.expiresAt > now &&
@@ -251,7 +269,7 @@ function fetchFallbackAssets(fallbackUrls, settings, log = () => {}) {
                 const newCache = {
                     images: result.images,
                     albumName: result.albumName,
-                    expiresAt: now + cacheTtlMs,
+                    expiresAt: now + effectiveTtlMs,
                 }
                 try {
                     cache.writeCacheEntry(

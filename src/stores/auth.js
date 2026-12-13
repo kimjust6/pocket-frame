@@ -32,7 +32,9 @@ export const useAuthStore = defineStore('auth', () => {
                 user.value = refreshed.record
                 token.value = refreshed.token
             } catch (err) {
-                logout()
+                if (err?.status === 401 || err?.status === 403) {
+                    logout()
+                }
             }
         }
     }
@@ -125,6 +127,22 @@ export const useAuthStore = defineStore('auth', () => {
         pb.authStore.clear()
         user.value = null
         token.value = ''
+        if (
+            typeof navigator !== 'undefined' &&
+            'serviceWorker' in navigator &&
+            navigator.serviceWorker.controller
+        ) {
+            navigator.serviceWorker.controller.postMessage({
+                type: 'CLEAR_USER_CACHES',
+            })
+        }
+        if (typeof caches !== 'undefined') {
+            Promise.all([
+                caches.delete('pocket-frame-image-cache-v1'),
+                caches.delete('pocket-frame-image-meta-v1'),
+                caches.delete('pocket-frame-settings-cache'),
+            ]).catch(() => {})
+        }
     }
 
     return {

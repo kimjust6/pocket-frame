@@ -8,8 +8,10 @@ export const useSettingsStore = defineStore('settings', () => {
     const settings = ref({ ...DEFAULT_SETTINGS, fallback_urls: [] })
     const albums = ref([])
     let pendingFetch = null
+    let fetchGeneration = 0
 
     function resetSettings() {
+        fetchGeneration++
         settings.value = { ...DEFAULT_SETTINGS, fallback_urls: [] }
         albums.value = []
         pendingFetch = null
@@ -73,10 +75,36 @@ export const useSettingsStore = defineStore('settings', () => {
         }
     }
 
+    function syncSwCacheSettings(cacheTtl) {
+        if (
+            typeof navigator !== 'undefined' &&
+            'serviceWorker' in navigator &&
+            navigator.serviceWorker.controller
+        ) {
+            navigator.serviceWorker.controller.postMessage({
+                type: 'UPDATE_SETTINGS_CACHE_TTL',
+                cache_ttl: cacheTtl,
+            })
+        }
+        if (typeof caches === 'undefined') return
+        caches
+            .open('pocket-frame-settings-cache')
+            .then((cache) =>
+                cache.put(
+                    '/settings.json',
+                    new Response(JSON.stringify({ cache_ttl: cacheTtl }), {
+                        headers: { 'Content-Type': 'application/json' },
+                    })
+                )
+            )
+            .catch(() => {})
+    }
+
     function setSettings(newSettings) {
         if (!newSettings) return
         settings.value = { ...settings.value, ...newSettings }
         applyCustomColors()
+        syncSwCacheSettings(settings.value.cache_ttl)
     }
 
     function setAlbums(newAlbums) {
@@ -89,11 +117,15 @@ export const useSettingsStore = defineStore('settings', () => {
 
     async function fetchSettingsAndAlbums() {
         if (pendingFetch) return pendingFetch
+        const gen = fetchGeneration
         pendingFetch = (async () => {
             try {
                 const res = await pb.send('/api/custom/settings', {
                     method: 'GET',
                 })
+                if (gen !== fetchGeneration || !pb.authStore.isValid) {
+                    return res
+                }
                 if (res.settings) {
                     setSettings(res.settings)
                 }

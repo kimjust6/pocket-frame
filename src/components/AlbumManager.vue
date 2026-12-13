@@ -10,7 +10,7 @@
                 type="button"
                 @click="startAddAlbum"
                 class="btn btn-accent btn-xs rounded-lg px-3 font-semibold text-[color:var(--color-background)] hover:opacity-90"
-                :disabled="isAddingAlbum || !!editingAlbumId"
+                :disabled="isAddingAlbum || !!editingAlbumId || isSubmitting"
             >
                 + Add Album
             </button>
@@ -65,7 +65,9 @@
                                 <button
                                     type="button"
                                     @click="moveAlbumUp(idx)"
-                                    :disabled="isReordering || idx === 0"
+                                    :disabled="
+                                        isReordering || isSubmitting || idx === 0
+                                    "
                                     class="btn btn-ghost btn-xs h-5 min-h-0 w-5 p-0 hover:text-[color:var(--color-accent)]"
                                     :class="
                                         idx === 0
@@ -81,6 +83,7 @@
                                     @click="moveAlbumDown(idx)"
                                     :disabled="
                                         isReordering ||
+                                        isSubmitting ||
                                         idx === albums.length - 1
                                     "
                                     class="btn btn-ghost btn-xs h-5 min-h-0 w-5 p-0 hover:text-[color:var(--color-accent)]"
@@ -151,6 +154,7 @@
                             v-if="activeAlbumId !== album.id"
                             type="button"
                             @click="setActiveAlbum(album.id)"
+                            :disabled="isSubmitting || isReordering"
                             class="btn btn-outline btn-xs"
                         >
                             Set Active
@@ -158,7 +162,12 @@
                         <button
                             type="button"
                             @click="startEditAlbum(album)"
-                            :disabled="isAddingAlbum || !!editingAlbumId"
+                            :disabled="
+                                isAddingAlbum ||
+                                !!editingAlbumId ||
+                                isSubmitting ||
+                                isReordering
+                            "
                             class="btn btn-ghost btn-xs text-info"
                         >
                             Edit
@@ -166,7 +175,12 @@
                         <button
                             type="button"
                             @click="deleteAlbum(album.id)"
-                            :disabled="isAddingAlbum || !!editingAlbumId"
+                            :disabled="
+                                isAddingAlbum ||
+                                !!editingAlbumId ||
+                                isSubmitting ||
+                                isReordering
+                            "
                             class="btn btn-ghost btn-xs text-error"
                         >
                             Delete
@@ -222,10 +236,24 @@ function cancelAddAlbum() {
 
 function getFallbackLabel(url) {
     if (!url) return 'Fallback'
-    if (url.includes('amazon') || url.includes('/photos/share/'))
-        return 'Amazon Fallback'
-    if (url.includes('google') || url.includes('goo.gl'))
-        return 'Google Fallback'
+    try {
+        const parsed = new URL(
+            /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(url) ? url : `https://${url}`
+        )
+        const host = parsed.hostname.toLowerCase()
+        if (
+            /(^|\.)amazon\.(com|co\.uk|de|fr|it|es|ca|co\.jp|com\.au|in|nl|se|pl|com\.br|com\.mx|sg|ae|sa|eg|tr|be)$/.test(
+                host
+            )
+        ) {
+            return 'Amazon Fallback'
+        }
+        if (/(^|\.)(photos\.google\.com|photos\.app\.goo\.gl)$/.test(host)) {
+            return 'Google Fallback'
+        }
+    } catch {
+        // Fall through to generic label
+    }
     return 'Fallback'
 }
 
@@ -254,6 +282,8 @@ function buildValidatedAlbumPayload(albumData) {
     }
 }
 
+const isSubmitting = ref(false)
+
 async function runAlbumAction(
     action,
     payload,
@@ -261,6 +291,8 @@ async function runAlbumAction(
     errorPrefix,
     { refresh = true, onSuccess } = {}
 ) {
+    if (isSubmitting.value || isReordering.value) return
+    isSubmitting.value = true
     try {
         await settingsStore.postSettingsAction(action, payload)
         if (onSuccess) onSuccess()
@@ -268,6 +300,8 @@ async function runAlbumAction(
         toastStore.success(successMessage)
     } catch (err) {
         toastStore.error(`${errorPrefix}: ${err.message}`)
+    } finally {
+        isSubmitting.value = false
     }
 }
 
@@ -361,7 +395,7 @@ async function moveAlbumDown(idx) {
 const isReordering = ref(false)
 
 async function swapAlbums(i, j) {
-    if (isReordering.value) return
+    if (isReordering.value || isSubmitting.value) return
     isReordering.value = true
     const previousList = [...albums.value]
     const list = [...albums.value]

@@ -12,6 +12,7 @@ export function useSlideshowVideo({
     currentSlide,
     repeatThreshold,
     repeatCount,
+    userInteracted,
     onAdvance,
     onError,
 }) {
@@ -22,12 +23,16 @@ export function useSlideshowVideo({
     let hasStartedPlayback = false
     let isRewinding = false
     let hasAdvanced = false
+    let lastWatchdogTime = -1
+    let stalledWatchdogTicks = 0
 
     function resetVideoPlayCount() {
         currentVideoPlayCount = 0
         hasStartedPlayback = false
         isRewinding = false
         hasAdvanced = false
+        lastWatchdogTime = -1
+        stalledWatchdogTicks = 0
     }
 
     function cleanupCurrentVideo() {
@@ -56,8 +61,9 @@ export function useSlideshowVideo({
 
     function onVideoCanPlay(e) {
         if (hasStartedPlayback) return
+        const v = e?.target || currentVideoRef.value
+        if (!v) return
         hasStartedPlayback = true
-        const v = e.target
         v.muted = true
         if (videoPlayTimeoutId) clearTimeout(videoPlayTimeoutId)
         videoPlayTimeoutId = setTimeout(() => {
@@ -65,13 +71,16 @@ export function useSlideshowVideo({
             if (currentVideoRef.value !== v) return
             v.play()
                 .then(() => {
-                    v.muted = false
-                    // If unmuting without user gesture caused the browser to pause, fall back to muted playback
-                    if (v.paused) {
-                        v.muted = true
-                        v.play().catch(() => {
-                            advanceOnce()
-                        })
+                    if (currentVideoRef.value !== v) return
+                    if (userInteracted?.value) {
+                        v.muted = false
+                        // If unmuting without valid user gesture caused the browser to pause, fall back to muted playback
+                        if (v.paused) {
+                            v.muted = true
+                            v.play().catch(() => {
+                                advanceOnce()
+                            })
+                        }
                     }
                 })
                 .catch(() => {
@@ -81,11 +90,16 @@ export function useSlideshowVideo({
     }
 
     function onVideoEnded(e) {
-        const v = e.target
+        const v = e?.target || currentVideoRef.value
+        if (!v) {
+            advanceOnce()
+            return
+        }
         const dur = v.duration || 0
         currentVideoPlayCount++
 
         if (
+            Number.isFinite(dur) &&
             dur <= repeatThreshold.value &&
             currentVideoPlayCount < repeatCount.value
         ) {
@@ -121,13 +135,15 @@ export function useSlideshowVideo({
             const current = currentSlide.value
             if (current && current.type === 'VIDEO') {
                 const v = currentVideoRef.value
+                if (!v) return
+
                 if (
-                    v &&
                     v.duration &&
                     (v.currentTime >= v.duration || v.ended)
                 ) {
                     const dur = v.duration || 0
                     if (
+                        Number.isFinite(dur) &&
                         dur <= repeatThreshold.value &&
                         currentVideoPlayCount + 1 < repeatCount.value
                     ) {
@@ -135,7 +151,23 @@ export function useSlideshowVideo({
                     } else {
                         advanceOnce()
                     }
+                    return
                 }
+
+                // Detect stalled or policy-paused playback (e.g. missing metadata or network stall)
+                if (v.currentTime === lastWatchdogTime) {
+                    stalledWatchdogTicks++
+                    if (stalledWatchdogTicks >= 5) {
+                        stalledWatchdogTicks = 0
+                        advanceOnce()
+                    }
+                } else {
+                    lastWatchdogTime = v.currentTime
+                    stalledWatchdogTicks = 0
+                }
+            } else {
+                lastWatchdogTime = -1
+                stalledWatchdogTicks = 0
             }
         }, 2000)
     }

@@ -74,7 +74,7 @@
                 <button
                     type="button"
                     @click="$emit('google-auth')"
-                    :disabled="isGoogleLoading"
+                    :disabled="isGoogleLoading || isDisabled"
                     class="btn btn-block flex h-auto items-center justify-center gap-3 rounded-lg border-none bg-base-content py-3.5 text-[14.5px] font-semibold normal-case text-base-100 shadow-sm transition-transform hover:bg-base-content/90 active:scale-[0.99]"
                 >
                     <svg class="h-5 w-5" viewBox="0 0 24 24">
@@ -127,6 +127,7 @@ defineProps({
     subtitle: { type: String, required: true },
     googleLabel: { type: String, required: true },
     isGoogleLoading: { type: Boolean, default: false },
+    isDisabled: { type: Boolean, default: false },
     altRoute: { type: String, required: true },
     altLabel: { type: String, required: true },
     legalText: { type: String, required: true },

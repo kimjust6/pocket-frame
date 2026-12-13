@@ -5,6 +5,7 @@ const CACHE_KEYS_KEY = 'flame_cache_keys'
 const CACHE_LAST_EVICTION_KEY = 'flame_cache_last_eviction'
 const EVICTION_INTERVAL_MS = 300000 // 5 minutes
 const DEFAULT_CACHE_TTL_SEC = 7 * 24 * 60 * 60 // 1 week (604800 seconds)
+const MAX_CACHE_ENTRIES = 200
 
 function getCacheTtlMs(settings) {
     let cacheTtlSec = DEFAULT_CACHE_TTL_SEC
@@ -26,7 +27,13 @@ function getCacheTtlMs(settings) {
 function readCacheEntry(cacheKey) {
     try {
         const rawCache = $app.store().get(CACHE_PREFIX + cacheKey)
-        return rawCache ? JSON.parse(rawCache) : null
+        if (!rawCache) return null
+        const parsed = JSON.parse(rawCache)
+        if (parsed && parsed.expiresAt && parsed.expiresAt < Date.now()) {
+            $app.store().remove(CACHE_PREFIX + cacheKey)
+            return null
+        }
+        return parsed
     } catch (err) {
         return null
     }
@@ -57,6 +64,26 @@ function writeCacheEntry(cacheKey, payload, expiresAt) {
     } else {
         keysList.push(newEntry)
     }
+
+    // Enforce bounded cache size to prevent unbounded $app.store() growth
+    if (keysList.length > MAX_CACHE_ENTRIES) {
+        const overflow = keysList.length - MAX_CACHE_ENTRIES
+        const removed = keysList.splice(0, overflow)
+        for (let i = 0; i < removed.length; i++) {
+            const remKey =
+                typeof removed[i] === 'string'
+                    ? removed[i]
+                    : removed[i] && removed[i].key
+                      ? removed[i].key
+                      : ''
+            if (remKey && remKey !== cacheKey) {
+                try {
+                    $app.store().remove(CACHE_PREFIX + remKey)
+                } catch (err) {}
+            }
+        }
+    }
+
     $app.store().set(CACHE_KEYS_KEY, JSON.stringify(keysList))
 }
 
@@ -111,7 +138,50 @@ function evictExpiredCache() {
         }
     }
     if (cacheKeysChanged) {
-        $app.store().set(CACHE_KEYS_KEY, JSON.stringify(nextCacheKeys))
+        // Re-read to avoid dropping keys added concurrently during eviction
+        const expiredSet = new Set()
+        for (let i = 0; i < cacheKeys.length; i++) {
+            const entry = cacheKeys[i]
+            const k =
+                typeof entry === 'string'
+                    ? entry
+                    : entry && entry.key
+                      ? entry.key
+                      : ''
+            if (k && !nextCacheKeys.some((n) => n.key === k)) {
+                expiredSet.add(k)
+            }
+        }
+        let latestKeys = nextCacheKeys
+        try {
+            const latestRaw = $app.store().get(CACHE_KEYS_KEY)
+            if (latestRaw) {
+                const parsedLatest = JSON.parse(latestRaw)
+                const merged = [...nextCacheKeys]
+                for (let i = 0; i < parsedLatest.length; i++) {
+                    const entry = parsedLatest[i]
+                    const k =
+                        typeof entry === 'string'
+                            ? entry
+                            : entry && entry.key
+                              ? entry.key
+                              : ''
+                    if (
+                        k &&
+                        !expiredSet.has(k) &&
+                        !merged.some((n) => n.key === k)
+                    ) {
+                        merged.push(
+                            typeof entry === 'object'
+                                ? entry
+                                : { key: k, expiresAt: nowTime }
+                        )
+                    }
+                }
+                latestKeys = merged
+            }
+        } catch (err) {}
+        $app.store().set(CACHE_KEYS_KEY, JSON.stringify(latestKeys))
     }
     try {
         $app.store().set(CACHE_LAST_EVICTION_KEY, nowTime.toString())

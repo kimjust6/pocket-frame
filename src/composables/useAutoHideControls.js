@@ -16,8 +16,10 @@ export function useAutoHideControls(hideDelayMs = 3500) {
         }
     }
 
-    function keepControlsAlive(autoHide = true) {
-        userInteracted.value = true
+    function keepControlsAlive(autoHide = true, fromUser = true) {
+        if (fromUser) {
+            userInteracted.value = true
+        }
         showControls.value = true
         clearHideTimer()
         if (autoHide) {

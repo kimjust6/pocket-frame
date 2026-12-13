@@ -84,9 +84,9 @@
                     v-if="authStore.isAuthenticated"
                     class="dropdown dropdown-end"
                 >
-                    <div
+                    <button
+                        type="button"
                         tabindex="0"
-                        role="button"
                         aria-label="User menu"
                         aria-haspopup="true"
                         class="avatar btn btn-circle btn-ghost"
@@ -98,7 +98,7 @@
                             container-class="w-10 ring ring-primary ring-offset-2 ring-offset-base-100 transition-all duration-200 hover:ring-accent"
                             fallback-class="bg-neutral text-xl text-neutral-content"
                         />
-                    </div>
+                    </button>
                     <ul
                         tabindex="0"
                         class="menu dropdown-content menu-sm z-[1] mt-3 w-52 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow"

@@ -149,10 +149,12 @@
 
 <script setup>
 import { computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import PageBackground from '@/components/PageBackground.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useAuthStore } from '@/stores/auth'
 
+const router = useRouter()
 const authStore = useAuthStore()
 const user = computed(() => authStore.user)
 
@@ -160,6 +162,7 @@ const memberSinceDate = computed(() => {
     if (!user.value?.created) return 'Recent'
     try {
         const d = new Date(user.value.created)
+        if (Number.isNaN(d.getTime())) return user.value.created
         return d.toLocaleDateString(undefined, {
             year: 'numeric',
             month: 'short',
@@ -170,7 +173,10 @@ const memberSinceDate = computed(() => {
     }
 })
 
-onMounted(() => {
-    authStore.refreshAuth()
+onMounted(async () => {
+    await authStore.refreshAuth()
+    if (!authStore.isAuthenticated) {
+        router.replace('/login')
+    }
 })
 </script>

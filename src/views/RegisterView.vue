@@ -5,6 +5,7 @@
         subtitle="Join us to manage your photo frame."
         google-label="Sign up with Google"
         :is-google-loading="isGoogleLoading"
+        :is-disabled="isAnyLoading"
         alt-route="/login"
         alt-label="Already have an account? Sign in →"
         legal-text="By signing up, you agree to our Terms of Service and Privacy Policy."
@@ -20,7 +21,7 @@
             />
             <button
                 type="submit"
-                :disabled="isLoading"
+                :disabled="isAnyLoading"
                 class="btn btn-primary btn-sm mt-2 w-full rounded-lg font-bold text-primary-content"
             >
                 <span
@@ -45,8 +46,13 @@ import { useToastStore } from '@/stores/toast'
 const router = useRouter()
 const authStore = useAuthStore()
 const toastStore = useToastStore()
-const { isLoading, isGoogleLoading, handleGoogleAuth, runEmailAuth } =
-    useAuthActions()
+const {
+    isLoading,
+    isGoogleLoading,
+    isAnyLoading,
+    handleGoogleAuth,
+    runEmailAuth,
+} = useAuthActions()
 
 const email = ref('')
 const password = ref('')
