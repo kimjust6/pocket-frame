@@ -43,10 +43,47 @@ const baseDeployArgs =
         : userArgs.some((arg) => !arg.startsWith("-"))
           ? userArgs
           : ["frame", ...userArgs];
+function getProdNodeModuleIncludes() {
+    const res = spawnSync("npm", ["ls", "--omit=dev", "--parseable", "--all"], {
+        cwd: workspaceRoot,
+        encoding: "utf8",
+        shell: isWindows,
+    });
+    if (res.status !== 0 && !res.stdout) {
+        console.warn(
+            "Warning: Could not resolve production node_modules; skipping node_modules include."
+        );
+        return [];
+    }
+    const includes = new Set(["node_modules"]);
+    const lines = res.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+    for (const line of lines) {
+        const rel = path.relative(workspaceRoot, line).replace(/\\/g, "/");
+        if (!rel || !rel.startsWith("node_modules/")) continue;
+        // Include ancestor folders (e.g. node_modules/@vue) so HashDiff preserves parent dirs
+        const parts = rel.split("/");
+        for (let i = 2; i < parts.length; i++) {
+            includes.add(parts.slice(0, i).join("/"));
+        }
+        includes.add(rel);
+        includes.add(`${rel}/**/*`);
+    }
+    return Array.from(includes);
+}
+
+const includePatterns = [
+    "pb_public",
+    "pb_public/**/*",
+    ...getProdNodeModuleIncludes(),
+];
+
 const deployArgs = [
     ...baseDeployArgs,
     "-i",
-    "pb_public,pb_public/**/*,node_modules,node_modules/**/*",
+    includePatterns.join(","),
 ];
 
 // 1. Export schema snapshot before pushing

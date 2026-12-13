@@ -242,7 +242,8 @@ function fetchFallbackAssets(fallbackUrls, settings, log = () => {}) {
         } else if (isGoogle) {
             const cleanUrl = normalizedUrl
             cacheKey =
-                'gphoto_' + $security.md5(`${userScope}|${cacheTtlMs}|${cleanUrl}`)
+                'gphoto_' +
+                $security.md5(`${userScope}|${cacheTtlMs}|${cleanUrl}`)
             fetcher = () => fetchGooglePhotos(cleanUrl, log)
         }
 

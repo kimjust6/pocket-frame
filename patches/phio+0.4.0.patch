@@ -1,21 +1,30 @@
+diff --git a/node_modules/phio/CHANGELOG.md b/node_modules/phio/CHANGELOG.md
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/README.md b/node_modules/phio/README.md
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/DeployCommand.ts b/node_modules/phio/src/commands/DeployCommand.ts
+old mode 100644
+new mode 100755
 diff --git a/node_modules/phio/src/commands/DevCommand.ts b/node_modules/phio/src/commands/DevCommand.ts
+old mode 100644
+new mode 100755
+index 9ed914c..ccd7db5
 --- a/node_modules/phio/src/commands/DevCommand.ts
 +++ b/node_modules/phio/src/commands/DevCommand.ts
-@@ -113,6 +113,13 @@ export async function deployMyCode(
+@@ -113,6 +113,10 @@ export async function deployMyCode(
      throw new Error(`You must be logged in first. Use 'phio login'`)
    }
  
-+  const includeNodeModules = include.some((pattern) =>
-+    pattern.includes('node_modules')
++  const effectiveExcludeDefaults = excludeDefaults.filter(
++    (pattern) => !pattern.includes('node_modules')
 +  )
-+  const effectiveExcludeDefaults = includeNodeModules
-+    ? excludeDefaults.filter((pattern) => !pattern.includes('node_modules'))
-+    : excludeDefaults
 +
    console.log(`🚚 Deploy started for ${instanceName}`)
    const args: IFtpDeployArguments = {
      server: PHIO_SFTP_HOST,
-@@ -122,7 +129,7 @@ export async function deployMyCode(
+@@ -122,7 +126,7 @@ export async function deployMyCode(
      'private-key-path': privateKeyPath,
      'server-dir': `${instanceName}/`,
      include,
@@ -24,7 +33,91 @@ diff --git a/node_modules/phio/src/commands/DevCommand.ts b/node_modules/phio/sr
      'log-level': verbose ? 'verbose' : 'minimal',
    }
  
+diff --git a/node_modules/phio/src/commands/InfoCommand.ts b/node_modules/phio/src/commands/InfoCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/LinkCommand.ts b/node_modules/phio/src/commands/LinkCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/ListCommand.ts b/node_modules/phio/src/commands/ListCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/LoginCommand.ts b/node_modules/phio/src/commands/LoginCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/LogoutCommand.ts b/node_modules/phio/src/commands/LogoutCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/LogsCommand.ts b/node_modules/phio/src/commands/LogsCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/commands/SftpCommand.ts b/node_modules/phio/src/commands/SftpCommand.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/InstanceFields.ts b/node_modules/phio/src/lib/InstanceFields.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/Task.ts b/node_modules/phio/src/lib/Task.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/config.ts b/node_modules/phio/src/lib/config.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/constants.ts b/node_modules/phio/src/lib/constants.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/defaultInstanceId.ts b/node_modules/phio/src/lib/defaultInstanceId.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/deployKey.ts b/node_modules/phio/src/lib/deployKey.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/ensureLoggedIn.ts b/node_modules/phio/src/lib/ensureLoggedIn.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/fetchEventSource.ts b/node_modules/phio/src/lib/fetchEventSource.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/getClient.ts b/node_modules/phio/src/lib/getClient.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/phioRoot.ts b/node_modules/phio/src/lib/phioRoot.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/sftpConnection.ts b/node_modules/phio/src/lib/sftpConnection.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/src/lib/sshPublicKey.ts b/node_modules/phio/src/lib/sshPublicKey.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/HashDiff.ts b/node_modules/phio/vendor/ftp-deploy/HashDiff.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/LICENSE b/node_modules/phio/vendor/ftp-deploy/LICENSE
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/README.md b/node_modules/phio/vendor/ftp-deploy/README.md
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/deploy.ts b/node_modules/phio/vendor/ftp-deploy/deploy.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/errorHandling.ts b/node_modules/phio/vendor/ftp-deploy/errorHandling.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/localFiles.ts b/node_modules/phio/vendor/ftp-deploy/localFiles.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/module.ts b/node_modules/phio/vendor/ftp-deploy/module.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/sftpDeploy.ts b/node_modules/phio/vendor/ftp-deploy/sftpDeploy.ts
+old mode 100644
+new mode 100755
 diff --git a/node_modules/phio/vendor/ftp-deploy/sftpSyncProvider.ts b/node_modules/phio/vendor/ftp-deploy/sftpSyncProvider.ts
+old mode 100644
+new mode 100755
+index d3ab6e8..10f72b2
 --- a/node_modules/phio/vendor/ftp-deploy/sftpSyncProvider.ts
 +++ b/node_modules/phio/vendor/ftp-deploy/sftpSyncProvider.ts
 @@ -123,7 +123,20 @@ export class SFTPSyncProvider implements ISyncProvider {
@@ -49,3 +142,15 @@ diff --git a/node_modules/phio/vendor/ftp-deploy/sftpSyncProvider.ts b/node_modu
          }
  
          this.logger.verbose(`  completed`);
+diff --git a/node_modules/phio/vendor/ftp-deploy/sshPrivateKey.ts b/node_modules/phio/vendor/ftp-deploy/sshPrivateKey.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/syncProvider.ts b/node_modules/phio/vendor/ftp-deploy/syncProvider.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/types.ts b/node_modules/phio/vendor/ftp-deploy/types.ts
+old mode 100644
+new mode 100755
+diff --git a/node_modules/phio/vendor/ftp-deploy/utilities.ts b/node_modules/phio/vendor/ftp-deploy/utilities.ts
+old mode 100644
+new mode 100755

@@ -118,7 +118,9 @@
                         @click="toggleFullscreen"
                         class="flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-white opacity-90 shadow-lg drop-shadow-sm backdrop-blur-md transition-all hover:border-white hover:bg-white/10"
                         :aria-label="
-                            isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'
+                            isFullscreen
+                                ? 'Exit Fullscreen'
+                                : 'Enter Fullscreen'
                         "
                         title="Toggle Fullscreen"
                     >
@@ -256,7 +258,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { pb } from '@/lib/pocketbase'
 import { useAuthStore } from '@/stores/auth'
@@ -272,7 +274,7 @@ const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 const toastStore = useToastStore()
 
-const images = ref([])
+const images = shallowRef([])
 const currentIndex = ref(0)
 const statusText = ref('Loading slideshow...')
 const albumName = ref('')
@@ -292,6 +294,7 @@ const showKioskOverlay = computed(
 let isUnmounted = false
 let slideTimerId = null
 let errorRetryTimerId = null
+let preloadImg = null
 let slideIntervalMs = 7000
 let consecutiveImageErrors = 0
 const videoRepeatThreshold = ref(5)
@@ -371,15 +374,18 @@ const navButtons = [
     },
 ]
 
-// Preload next image in memory for instant cuts
+// Preload and decode next image in memory for instant cuts
 function preloadNext() {
     if (images.value.length <= 1) return
     const nextIdx = (currentIndex.value + 1) % images.value.length
     const nextItem = images.value[nextIdx]
     if (nextItem && nextItem.type !== 'VIDEO' && nextItem.url) {
-        const img = new Image()
-        img.referrerPolicy = 'no-referrer'
-        img.src = nextItem.url
+        if (!preloadImg) {
+            preloadImg = new Image()
+            preloadImg.referrerPolicy = 'no-referrer'
+        }
+        preloadImg.src = nextItem.url
+        preloadImg.decode?.().catch(() => {})
     }
 }
 

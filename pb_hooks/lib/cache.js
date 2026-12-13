@@ -139,6 +139,7 @@ function evictExpiredCache() {
     }
     if (cacheKeysChanged) {
         // Re-read to avoid dropping keys added concurrently during eviction
+        const nextKeySet = new Set(nextCacheKeys.map((n) => n.key))
         const expiredSet = new Set()
         for (let i = 0; i < cacheKeys.length; i++) {
             const entry = cacheKeys[i]
@@ -148,7 +149,7 @@ function evictExpiredCache() {
                     : entry && entry.key
                       ? entry.key
                       : ''
-            if (k && !nextCacheKeys.some((n) => n.key === k)) {
+            if (k && !nextKeySet.has(k)) {
                 expiredSet.add(k)
             }
         }
@@ -158,6 +159,7 @@ function evictExpiredCache() {
             if (latestRaw) {
                 const parsedLatest = JSON.parse(latestRaw)
                 const merged = [...nextCacheKeys]
+                const mergedKeySet = new Set(nextKeySet)
                 for (let i = 0; i < parsedLatest.length; i++) {
                     const entry = parsedLatest[i]
                     const k =
@@ -166,11 +168,8 @@ function evictExpiredCache() {
                             : entry && entry.key
                               ? entry.key
                               : ''
-                    if (
-                        k &&
-                        !expiredSet.has(k) &&
-                        !merged.some((n) => n.key === k)
-                    ) {
+                    if (k && !expiredSet.has(k) && !mergedKeySet.has(k)) {
+                        mergedKeySet.add(k)
                         merged.push(
                             typeof entry === 'object'
                                 ? entry

@@ -14,7 +14,8 @@
     "typegen": "node scripts/typegen.mjs",
     "postinstall": "patch-package",
     "start": "phio dev blinks",
-    "format": "prettier --write \"src/**/*.{js,vue,css}\" \"pb_hooks/**/*.js\""
+    "format": "prettier --write \"src/**/*.{js,vue,css}\" \"pb_hooks/**/*.js\"",
+    "format:check": "prettier --check \"src/**/*.{js,vue,css}\" \"pb_hooks/**/*.js\""
   },
   "description": "Immich Frame Site Using Vue.js & PocketBase.",
   "author": {

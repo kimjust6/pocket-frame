@@ -66,7 +66,9 @@
                                     type="button"
                                     @click="moveAlbumUp(idx)"
                                     :disabled="
-                                        isReordering || isSubmitting || idx === 0
+                                        isReordering ||
+                                        isSubmitting ||
+                                        idx === 0
                                     "
                                     class="btn btn-ghost btn-xs h-5 min-h-0 w-5 p-0 hover:text-[color:var(--color-accent)]"
                                     :class="
@@ -75,6 +77,7 @@
                                             : ''
                                     "
                                     title="Move Up"
+                                    aria-label="Move album up"
                                 >
                                     ▲
                                 </button>
@@ -93,6 +96,7 @@
                                             : ''
                                     "
                                     title="Move Down"
+                                    aria-label="Move album down"
                                 >
                                     ▼
                                 </button>
@@ -275,7 +279,9 @@ function buildValidatedAlbumPayload(albumData) {
         name: albumData.name.trim(),
         immich_url: albumData.immich_url.trim(),
         amazon_url:
-            cleanFallbacks.find((u) => u.includes('amazon')) ||
+            cleanFallbacks.find(
+                (u) => getFallbackLabel(u) === 'Amazon Fallback'
+            ) ||
             cleanFallbacks[0] ||
             '',
         fallback_urls: cleanFallbacks,

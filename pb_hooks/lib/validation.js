@@ -68,7 +68,10 @@ function expandIpv6Hextets(host) {
         .concat(Array(missing).fill('0'))
         .concat(right)
         .map((h) => parseInt(h, 16))
-    if (full.length !== 8 || full.some((n) => isNaN(n) || n < 0 || n > 0xffff)) {
+    if (
+        full.length !== 8 ||
+        full.some((n) => isNaN(n) || n < 0 || n > 0xffff)
+    ) {
         return null
     }
     return full

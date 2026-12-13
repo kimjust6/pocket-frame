@@ -5,6 +5,8 @@ const cache = require(__hooks + '/lib/cache.js')
 const http = require(__hooks + '/lib/http.js')
 
 const MAX_TIMELINE_ASSETS = 5000
+const WORKING_ENDPOINT_BY_ORIGIN = new Map()
+const MAX_ORIGIN_ENDPOINT_HINTS = 50
 
 function parseShareInfo(urlValue) {
     const normalized = validation.normalizeHttpUrl(urlValue)
@@ -65,40 +67,72 @@ function collectAssetIds(value, bucket, depth = 0) {
 function fetchSharePayload(origin, shareKey, atToken, log = () => {}) {
     const encodedKey = encodeURIComponent(shareKey)
     const atQuery = atToken ? `&at=${encodeURIComponent(atToken)}` : ''
-    const queryAttempts = [
-        `${origin}/api/shared-links/me?key=${encodedKey}${atQuery}`,
-        `${origin}/api/shared-links/${encodedKey}${atToken ? `?at=${encodeURIComponent(atToken)}` : ''}`,
+    const attempts = [
+        {
+            url: `${origin}/api/shared-links/me?key=${encodedKey}${atQuery}`,
+            headers: { accept: 'application/json' },
+            timeout: 10,
+        },
+        {
+            url: `${origin}/api/shared-links/${encodedKey}${atToken ? `?at=${encodeURIComponent(atToken)}` : ''}`,
+            headers: { accept: 'application/json' },
+            timeout: 5,
+        },
+        {
+            url: `${origin}/api/shared-links/me`,
+            headers: {
+                accept: 'application/json',
+                'x-share-key': shareKey,
+            },
+            timeout: 5,
+        },
+        {
+            url: `${origin}/api/shared-links`,
+            headers: {
+                accept: 'application/json',
+                'x-share-key': shareKey,
+            },
+            timeout: 5,
+        },
     ]
-    for (const url of queryAttempts) {
-        try {
-            log('fetchSharePayload trying url: ' + url)
-            const json = http.fetchJson(url, { accept: 'application/json' }, 10)
-            if (json) return json
-        } catch (err) {
-            log('fetchSharePayload url: ' + url + ' error: ' + err.message)
-        }
-    }
 
-    const headerAttempts = [
-        `${origin}/api/shared-links/me`,
-        `${origin}/api/shared-links`,
-    ]
-    for (const url of headerAttempts) {
+    const hintedIdx = WORKING_ENDPOINT_BY_ORIGIN.get(origin)
+    const order =
+        typeof hintedIdx === 'number' &&
+        hintedIdx > 0 &&
+        hintedIdx < attempts.length
+            ? [
+                  hintedIdx,
+                  ...attempts.map((_, i) => i).filter((i) => i !== hintedIdx),
+              ]
+            : attempts.map((_, i) => i)
+
+    for (const idx of order) {
+        const attempt = attempts[idx]
         try {
-            log('fetchSharePayload trying header url: ' + url)
+            log('fetchSharePayload trying url: ' + attempt.url)
             const json = http.fetchJson(
-                url,
-                {
-                    accept: 'application/json',
-                    'x-share-key': shareKey,
-                },
-                10
+                attempt.url,
+                attempt.headers,
+                attempt.timeout
             )
-            if (json) return json
+            if (json) {
+                if (
+                    WORKING_ENDPOINT_BY_ORIGIN.size >= MAX_ORIGIN_ENDPOINT_HINTS
+                ) {
+                    const firstKey = WORKING_ENDPOINT_BY_ORIGIN.keys().next()
+                        .value
+                    if (firstKey !== undefined) {
+                        WORKING_ENDPOINT_BY_ORIGIN.delete(firstKey)
+                    }
+                }
+                WORKING_ENDPOINT_BY_ORIGIN.set(origin, idx)
+                return json
+            }
         } catch (err) {
             log(
-                'fetchSharePayload header url: ' +
-                    url +
+                'fetchSharePayload url: ' +
+                    attempt.url +
                     ' error: ' +
                     err.message
             )

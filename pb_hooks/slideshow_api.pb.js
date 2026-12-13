@@ -11,7 +11,7 @@ routerAdd('GET', '/api/custom/slideshow', (e) => {
     const fallbackProviders = require(__hooks + '/lib/fallback_providers.js')
     const slides = require(__hooks + '/lib/slides.js')
 
-    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
+    const user = settingsRepo.getAuthUser(e)
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -110,7 +110,7 @@ routerAdd('GET', '/api/custom/settings', (e) => {
     const validation = require(__hooks + '/lib/validation.js')
     const settingsRepo = require(__hooks + '/lib/settings_repo.js')
 
-    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
+    const user = settingsRepo.getAuthUser(e)
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -159,7 +159,7 @@ routerAdd('POST', '/api/custom/settings', (e) => {
     const validation = require(__hooks + '/lib/validation.js')
     const settingsRepo = require(__hooks + '/lib/settings_repo.js')
 
-    const user = settingsRepo.getAuthUser(e, { allowCookie: false })
+    const user = settingsRepo.getAuthUser(e)
     if (!user) {
         return e.json(401, { error: 'Authentication required' })
     }
@@ -400,23 +400,35 @@ routerAdd('POST', '/api/custom/settings', (e) => {
                 if (uniqueIds.length === 0) {
                     return e.json(400, { error: 'Invalid ordered_ids' })
                 }
+                const userAlbums = $app.findRecordsByFilter(
+                    'flame_albums',
+                    'user = {:user}',
+                    '',
+                    100,
+                    0,
+                    { user: user.id }
+                )
+                const albumById = new Map()
+                for (let idx = 0; idx < userAlbums.length; idx++) {
+                    albumById.set(userAlbums[idx].id, userAlbums[idx])
+                }
                 const recordsToUpdate = []
                 for (let idx = 0; idx < uniqueIds.length; idx++) {
-                    const rec = settingsRepo.findOwnedRecord(
-                        'flame_albums',
-                        uniqueIds[idx],
-                        user.id
-                    )
+                    const rec = albumById.get(uniqueIds[idx])
                     if (!rec) return e.json(403, { error: 'Forbidden' })
-                    recordsToUpdate.push({ rec, order: idx })
-                }
-                $app.runInTransaction((txApp) => {
-                    for (let idx = 0; idx < recordsToUpdate.length; idx++) {
-                        const item = recordsToUpdate[idx]
-                        item.rec.set('order', item.order)
-                        txApp.save(item.rec)
+                    if (rec.getInt('order') !== idx) {
+                        recordsToUpdate.push({ rec, order: idx })
                     }
-                })
+                }
+                if (recordsToUpdate.length > 0) {
+                    $app.runInTransaction((txApp) => {
+                        for (let idx = 0; idx < recordsToUpdate.length; idx++) {
+                            const item = recordsToUpdate[idx]
+                            item.rec.set('order', item.order)
+                            txApp.save(item.rec)
+                        }
+                    })
+                }
                 return e.json(200, { success: true })
             }
 
@@ -474,7 +486,7 @@ routerAdd('POST', '/api/custom/settings', (e) => {
                 ? actionHandlers[action]
                 : null
         if (!handler) {
-            return e.json(400, { error: 'Unknown action: ' + action })
+            return e.json(400, { error: 'Unknown action' })
         }
         return handler()
     } catch (err) {

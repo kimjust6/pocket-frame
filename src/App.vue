@@ -31,6 +31,14 @@ watch(
     () => authStore.isAuthenticated,
     async (authed) => {
         if (authed) {
+            // SlideshowView loads settings from /api/custom/slideshow and SettingsView fetches albums on mount
+            if (
+                !route.meta?.requiresAuth ||
+                route.name === 'slideshow' ||
+                route.path === '/'
+            ) {
+                return
+            }
             try {
                 await settingsStore.fetchSettingsAndAlbums()
             } catch (e) {

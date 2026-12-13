@@ -6,7 +6,9 @@ import { ref, onUnmounted } from 'vue'
  * @param {import('vue').Ref|import('vue').ComputedRef} options.currentSlide
  * @param {import('vue').Ref<number>} options.repeatThreshold
  * @param {import('vue').Ref<number>} options.repeatCount
+ * @param {import('vue').Ref<boolean>} [options.userInteracted] - Whether the user has interacted (enables unmuting).
  * @param {Function} options.onAdvance - Called when video finishes all repeats or stalls.
+ * @param {Function} [options.onError] - Called when video playback fails.
  */
 export function useSlideshowVideo({
     currentSlide,
@@ -137,10 +139,7 @@ export function useSlideshowVideo({
                 const v = currentVideoRef.value
                 if (!v) return
 
-                if (
-                    v.duration &&
-                    (v.currentTime >= v.duration || v.ended)
-                ) {
+                if (v.duration && (v.currentTime >= v.duration || v.ended)) {
                     const dur = v.duration || 0
                     if (
                         Number.isFinite(dur) &&

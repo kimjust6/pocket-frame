@@ -3,6 +3,27 @@ const META_CACHE_NAME = 'pocket-frame-image-meta-v1';
 const SETTINGS_CACHE_NAME = 'pocket-frame-settings-cache';
 const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 1 week
 const MAX_CACHE_ENTRIES = 500;
+const PRUNE_INTERVAL_WRITES = 20;
+
+let imageCachePromise = null;
+let metaCachePromise = null;
+let writesSincePrune = 0;
+
+function getImageCaches() {
+    if (!imageCachePromise) {
+        imageCachePromise = caches.open(CACHE_NAME).catch((err) => {
+            imageCachePromise = null;
+            throw err;
+        });
+    }
+    if (!metaCachePromise) {
+        metaCachePromise = caches.open(META_CACHE_NAME).catch((err) => {
+            metaCachePromise = null;
+            throw err;
+        });
+    }
+    return Promise.all([imageCachePromise, metaCachePromise]);
+}
 
 // We want to cache images (local and external), excluding video/audio streams
 const IMAGE_URL_PATTERNS = [
@@ -82,24 +103,25 @@ async function storeWithTimestamp(cache, metaCache, request, response) {
     }
 
     // Bound cache size to avoid exhausting storage on smart displays/tablets
-    try {
-        const keys = await cache.keys();
-        if (keys.length > MAX_CACHE_ENTRIES) {
-            const excess = keys.slice(0, keys.length - MAX_CACHE_ENTRIES);
-            await Promise.all(
-                excess.flatMap((k) => [cache.delete(k), metaCache.delete(k)])
-            );
+    writesSincePrune++;
+    if (writesSincePrune >= PRUNE_INTERVAL_WRITES) {
+        writesSincePrune = 0;
+        try {
+            const keys = await cache.keys();
+            if (keys.length > MAX_CACHE_ENTRIES) {
+                const excess = keys.slice(0, keys.length - MAX_CACHE_ENTRIES);
+                await Promise.all(
+                    excess.flatMap((k) => [cache.delete(k), metaCache.delete(k)])
+                );
+            }
+        } catch {
+            // Best-effort pruning
         }
-    } catch {
-        // Best-effort pruning
     }
 }
 
 async function handleImageRequest(request) {
-    const [cache, metaCache] = await Promise.all([
-        caches.open(CACHE_NAME),
-        caches.open(META_CACHE_NAME),
-    ]);
+    const [cache, metaCache] = await getImageCaches();
     const cachedResponse = await cache.match(request);
 
     if (cachedResponse) {
@@ -144,6 +166,9 @@ self.addEventListener('message', (event) => {
         }
     } else if (event.data && event.data.type === 'CLEAR_USER_CACHES') {
         settingsCacheTtl = null;
+        imageCachePromise = null;
+        metaCachePromise = null;
+        writesSincePrune = 0;
         event.waitUntil(
             Promise.all([
                 caches.delete(CACHE_NAME),
@@ -176,7 +201,7 @@ self.addEventListener('fetch', (event) => {
 
     const isImageRequest =
         request.destination === 'image' ||
-        IMAGE_URL_PATTERNS.some(pattern => pattern.test(url.pathname) || pattern.test(url.href));
+        IMAGE_URL_PATTERNS.some(pattern => pattern.test(url.pathname));
 
     if (isImageRequest) {
         event.respondWith(handleImageRequest(request));
