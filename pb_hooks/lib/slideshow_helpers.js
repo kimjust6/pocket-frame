@@ -20,7 +20,7 @@ function getAuthUser(e) {
         const cookie = e.request.cookie("pb_auth");
         if (cookie && cookie.value) {
             let val = cookie.value;
-            try { val = decodeURIComponent(val); } catch (e) {}
+            try { val = decodeURIComponent(val); } catch (decodeErr) {}
             const parsed = JSON.parse(val);
             if (parsed && parsed.token) {
                 const user = $app.findAuthRecordByToken(parsed.token);
@@ -60,7 +60,12 @@ function extractUrlCandidate(rawValue) {
 
 function isBlockedMetadataHost(hostname) {
     if (!hostname) return true;
-    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    let host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    // Handle IPv4-mapped IPv6 addresses (e.g., ::ffff:169.254.169.254 or 0:0:0:0:0:ffff:...)
+    host = host.replace(/^(?:0+:){5}ffff:/, '::ffff:');
+    if (host.startsWith('::ffff:')) {
+        host = host.slice(7);
+    }
     // Block cloud instance metadata endpoints while allowing self-hosted LAN/local Immich servers
     if (host === 'metadata.google.internal') return true;
     const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -68,6 +73,15 @@ function isBlockedMetadataHost(hostname) {
         const a = parseInt(ipv4[1], 10);
         const b = parseInt(ipv4[2], 10);
         if (a === 169 && b === 254) return true;
+    }
+    // Hex-encoded IPv4-mapped IPv6 (e.g., a9fe:a9fe -> 169.254.169.254)
+    if (/^a9fe:[0-9a-f]{1,4}$/.test(host)) {
+        return true;
+    }
+    // Integer or hex IPv4 in 169.254.0.0/16
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+        const ipInt = host.startsWith('0x') ? parseInt(host, 16) : parseInt(host, 10);
+        if (!isNaN(ipInt) && ((ipInt >>> 16) & 0xffff) === 0xa9fe) return true;
     }
     if (/^fe80:/i.test(host)) {
         return true;
@@ -101,7 +115,7 @@ function getDefaultSettings() {
         color_primary: "#d9d9d9",
         color_accent: "#50fbc2",
         color_background: "#282525",
-        search_engine: "https://www.google.com/search?q=",
+        search_engine: "",
         fallback_url: "",
         fallback_urls: [],
         active_album: "",
@@ -122,24 +136,36 @@ function getOrCreateUserSettings(userId) {
     let record = records && records.length ? records[0] : null;
 
     if (!record) {
-        const collection = $app.findCollectionByNameOrId("flame_settings");
-        record = new Record(collection);
-        record.set("user", userId);
-        record.set("color_primary", defaults.color_primary);
-        record.set("color_accent", defaults.color_accent);
-        record.set("color_background", defaults.color_background);
-        record.set("search_engine", defaults.search_engine);
-        record.set("cache_ttl", defaults.cache_ttl);
-        $app.save(record);
+        $app.runInTransaction((txApp) => {
+            const existing = txApp.findRecordsByFilter("flame_settings", "user = {:user}", "", 1, 0, { user: userId });
+            if (existing && existing.length) {
+                record = existing[0];
+                return;
+            }
+            const collection = txApp.findCollectionByNameOrId("flame_settings");
+            record = new Record(collection);
+            record.set("user", userId);
+            record.set("color_primary", defaults.color_primary);
+            record.set("color_accent", defaults.color_accent);
+            record.set("color_background", defaults.color_background);
+            record.set("search_engine", defaults.search_engine);
+            record.set("latest_pin_count", defaults.latest_pin_count);
+            record.set("slide_interval", defaults.slide_interval);
+            record.set("video_repeat_threshold", defaults.video_repeat_threshold);
+            record.set("video_repeat_count", defaults.video_repeat_count);
+            record.set("cache_ttl", defaults.cache_ttl);
+            txApp.save(record);
+        });
     }
 
+    const rawSearchEngine = record.getString("search_engine");
     const settings = {
         id: record.id,
         user: record.getString("user") || userId,
         color_primary: record.getString("color_primary") || defaults.color_primary,
         color_accent: record.getString("color_accent") || defaults.color_accent,
         color_background: record.getString("color_background") || defaults.color_background,
-        search_engine: record.getString("search_engine") || defaults.search_engine,
+        search_engine: rawSearchEngine === "https://www.google.com/search?q=" ? "" : (rawSearchEngine || defaults.search_engine),
         fallback_url: record.getString("fallback_url") || defaults.fallback_url,
         fallback_urls: [],
         active_album: record.getString("active_album") || "",
@@ -196,6 +222,19 @@ function parseShareInfo(urlValue) {
     return { origin, shareKey, atToken };
 }
 
+function parseDurationSeconds(rawDuration) {
+    if (typeof rawDuration === 'number' && !isNaN(rawDuration)) {
+        return Math.max(0, Math.round(rawDuration));
+    }
+    if (typeof rawDuration === 'string' && rawDuration.includes(':')) {
+        const parts = rawDuration.split(':').map(Number);
+        if (parts.length === 3 && parts.every(n => !isNaN(n))) {
+            return Math.max(0, Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]));
+        }
+    }
+    return 0;
+}
+
 function collectAssetIds(value, bucket) {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) {
@@ -210,7 +249,7 @@ function collectAssetIds(value, bucket) {
             bucket.push({
                 id: value.id,
                 type: type === 'VIDEO' ? 'VIDEO' : 'IMAGE',
-                duration: value.duration ? Math.round(value.duration) : 0
+                duration: parseDurationSeconds(value.duration)
             });
             return;
         }
@@ -287,7 +326,7 @@ function fetchOgImageFallback(urlValue, log) {
                 html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
                 html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
             if (match && match[1]) {
-                return [match[1]];
+                return [match[1].replace(/&amp;/g, '&')];
             }
         }
     } catch (err) {
@@ -297,9 +336,9 @@ function fetchOgImageFallback(urlValue, log) {
 }
 
 function parseAmazonShare(urlValue) {
-    if (!urlValue) return null;
-    const trimmed = urlValue.trim();
-    const match = trimmed.match(/^(https?:\/\/[^\/]+)\/photos\/share\/([^\/\?]+)/);
+    const normalized = normalizeHttpUrl(urlValue);
+    if (!normalized) return null;
+    const match = normalized.match(/^(https?:\/\/[^\/]+)\/photos\/share\/([^\/\?]+)/);
     if (!match) return null;
     return {
         origin: match[1],
@@ -401,7 +440,8 @@ function fetchAmazonPhotos(origin, shareId, log) {
                     const isVideo = node.contentProperties && node.contentProperties.contentType && node.contentProperties.contentType.startsWith("video/");
                     const type = isVideo ? "VIDEO" : "IMAGE";
                     const presignedLink = node.tempLink.replace("/cdproxy/templink/", "/v2/download/presigned/");
-                    const url = `${presignedLink}?shareId=${shareId}`;
+                    const separator = presignedLink.includes("?") ? "&" : "?";
+                    const url = `${presignedLink}${separator}shareId=${shareId}`;
                     images.push({ url, type, duration: 0 });
                 }
             }
@@ -425,9 +465,11 @@ function fetchAmazonPhotos(origin, shareId, log) {
 
 function fetchGooglePhotos(urlValue, log) {
     try {
-        log("fetchGooglePhotos: fetching URL: " + urlValue);
+        const safeUrl = normalizeHttpUrl(urlValue);
+        if (!safeUrl) return null;
+        log("fetchGooglePhotos: fetching URL: " + safeUrl);
         const res = $http.send({
-            url: urlValue,
+            url: safeUrl,
             method: "GET",
             headers: {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -486,6 +528,370 @@ function biasedShuffle(array) {
     }
 }
 
+function findOwnedRecord(collectionName, recordId, userId) {
+    if (!recordId) return null;
+    try {
+        const record = $app.findRecordById(collectionName, recordId);
+        if (record && record.getString("user") === userId) {
+            return record;
+        }
+    } catch (err) {}
+    return null;
+}
+
+function parseFallbackUrls(rawValue, legacyAmazonUrl) {
+    let fallbackUrls = [];
+    if (Array.isArray(rawValue)) {
+        fallbackUrls = rawValue;
+    } else if (typeof rawValue === 'string' && rawValue.trim()) {
+        try {
+            const parsed = JSON.parse(rawValue);
+            fallbackUrls = Array.isArray(parsed) ? parsed : [rawValue];
+        } catch (err) {
+            fallbackUrls = [rawValue];
+        }
+    }
+    fallbackUrls = fallbackUrls
+        .filter(u => typeof u === 'string' && u.trim())
+        .map(u => u.trim());
+    if (fallbackUrls.length === 0 && legacyAmazonUrl) {
+        fallbackUrls = [legacyAmazonUrl];
+    }
+    return fallbackUrls;
+}
+
+function isValidHexColor(value) {
+    return typeof value === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value.trim());
+}
+
+function evictExpiredCache() {
+    const nowTime = Date.now();
+    let lastEviction = 0;
+    try {
+        lastEviction = parseInt($app.store().get("flame_cache_last_eviction") || "0", 10);
+    } catch (err) {}
+
+    if (nowTime - lastEviction <= 300000) return;
+
+    let cacheKeys = [];
+    try {
+        const rawKeys = $app.store().get("flame_cache_keys");
+        if (rawKeys) cacheKeys = JSON.parse(rawKeys);
+    } catch (err) {}
+
+    const nextCacheKeys = [];
+    let cacheKeysChanged = false;
+    for (let i = 0; i < cacheKeys.length; i++) {
+        const entry = cacheKeys[i];
+        if (!entry) {
+            cacheKeysChanged = true;
+            continue;
+        }
+        let key = "";
+        let expiresAt = 0;
+        if (typeof entry === 'object' && entry !== null && entry.key) {
+            key = entry.key;
+            expiresAt = entry.expiresAt || 0;
+        } else if (typeof entry === 'string') {
+            key = entry;
+            try {
+                const rawCache = $app.store().get("flame_cache_" + key);
+                if (rawCache) {
+                    const cached = JSON.parse(rawCache);
+                    expiresAt = cached.expiresAt || 0;
+                }
+            } catch (err) {}
+            cacheKeysChanged = true;
+        }
+        if (!key) {
+            cacheKeysChanged = true;
+            continue;
+        }
+        if (expiresAt < nowTime) {
+            $app.store().remove("flame_cache_" + key);
+            cacheKeysChanged = true;
+        } else {
+            nextCacheKeys.push({ key, expiresAt });
+        }
+    }
+    if (cacheKeysChanged) {
+        $app.store().set("flame_cache_keys", JSON.stringify(nextCacheKeys));
+    }
+    try {
+        $app.store().set("flame_cache_last_eviction", nowTime.toString());
+    } catch (err) {}
+}
+
+function resolveActiveAlbum(userId, record, settings) {
+    if (!record) return;
+    let activeAlbum = findOwnedRecord("flame_albums", settings.active_album, userId);
+
+    if (!activeAlbum) {
+        try {
+            const albums = $app.findRecordsByFilter("flame_albums", "user = {:user}", "order,created", 1, 0, { user: userId });
+            if (albums && albums.length > 0) {
+                activeAlbum = albums[0];
+                record.set("active_album", activeAlbum.id);
+                $app.save(record);
+            }
+        } catch (err) {}
+    }
+
+    if (activeAlbum) {
+        settings.search_engine = activeAlbum.getString("immich_url") || "";
+        settings.fallback_url = activeAlbum.getString("amazon_url") || "";
+        settings.fallback_urls = parseFallbackUrls(activeAlbum.getString("fallback_urls"), settings.fallback_url);
+        settings.albumName = activeAlbum.getString("name") || "";
+        settings.active_album = activeAlbum.id;
+    }
+}
+
+function fetchImmichAssets(shareUrl, settings, log) {
+    const info = parseShareInfo(shareUrl);
+    if (!info) return null;
+
+    const cacheKey = info.shareKey;
+    let cached = null;
+    try {
+        const rawCache = $app.store().get("flame_cache_" + cacheKey);
+        if (rawCache) cached = JSON.parse(rawCache);
+    } catch (err) {}
+
+    const now = Date.now();
+    const cacheTtlMs = getCacheTtlMs(settings);
+
+    if (cached && cached.expiresAt > now && cached.assets && cached.assets.length > 0) {
+        return {
+            assets: cached.assets,
+            albumName: cached.albumName || '',
+            statusText: `Loaded ${cached.assets.length} items from Immich (cached).`,
+            shareInfo: info
+        };
+    }
+
+    const payload = fetchSharePayload(info.origin, info.shareKey, info.atToken, log);
+    let assetIds = [];
+    let albumName = '';
+
+    if (payload) {
+        if (payload.album && payload.album.albumName) {
+            albumName = payload.album.albumName;
+        }
+        const directAssetIds = [];
+        collectAssetIds(payload.assets || [], directAssetIds);
+        if (directAssetIds.length > 0) {
+            assetIds = directAssetIds;
+        } else if (payload.album && payload.album.id) {
+            const albumId = payload.album.id;
+            const encodedKey = encodeURIComponent(info.shareKey);
+            const atQuery = info.atToken ? `&at=${encodeURIComponent(info.atToken)}` : '';
+            try {
+                const bucketsUrl = `${info.origin}/api/timeline/buckets?key=${encodedKey}&albumId=${albumId}${atQuery}`;
+                const bucketsRes = $http.send({
+                    url: bucketsUrl,
+                    method: "GET",
+                    headers: { "accept": "application/json" },
+                    timeout: 10
+                });
+                if (bucketsRes.statusCode === 200 && bucketsRes.json) {
+                    const buckets = bucketsRes.json;
+                    let totalCount = 0;
+                    for (const bucket of buckets) {
+                        if (totalCount >= 5000) break;
+                        try {
+                            const bucketUrl = `${info.origin}/api/timeline/bucket?key=${encodedKey}&albumId=${albumId}&timeBucket=${encodeURIComponent(bucket.timeBucket)}${atQuery}`;
+                            const bucketRes = $http.send({
+                                url: bucketUrl,
+                                method: "GET",
+                                headers: { "accept": "application/json" },
+                                timeout: 10
+                            });
+                            if (bucketRes.statusCode === 200 && bucketRes.json && Array.isArray(bucketRes.json.id)) {
+                                const ids = bucketRes.json.id;
+                                const isImageArray = bucketRes.json.isImage || [];
+                                const durationArray = bucketRes.json.duration || [];
+                                for (let i = 0; i < ids.length; i++) {
+                                    const isImg = isImageArray[i] !== false;
+                                    const durMs = Number(durationArray[i]) || 0;
+                                    assetIds.push({
+                                        id: ids[i],
+                                        type: isImg ? 'IMAGE' : 'VIDEO',
+                                        duration: durMs ? Math.round(durMs / 1000) : 0
+                                    });
+                                }
+                                totalCount += ids.length;
+                            }
+                        } catch (bErr) {}
+                    }
+                }
+            } catch (bErr) {}
+        }
+    }
+
+    if (assetIds.length > 0) {
+        const newCache = {
+            assets: assetIds,
+            albumName,
+            expiresAt: now + cacheTtlMs
+        };
+        try {
+            writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
+        } catch (sErr) {}
+        return {
+            assets: assetIds,
+            albumName,
+            statusText: `Loaded ${assetIds.length} item${assetIds.length === 1 ? '' : 's'} from Immich.`,
+            shareInfo: info
+        };
+    }
+
+    if (cached && cached.assets && cached.assets.length > 0) {
+        return {
+            assets: cached.assets,
+            albumName: cached.albumName || '',
+            statusText: `Loaded ${cached.assets.length} items from Immich (stale cache).`,
+            shareInfo: info
+        };
+    }
+
+    return { assets: [], albumName, statusText: '', shareInfo: info };
+}
+
+function fetchFallbackAssets(fallbackUrls, settings, log) {
+    if (!fallbackUrls || fallbackUrls.length === 0) return null;
+
+    const now = Date.now();
+    const cacheTtlMs = getCacheTtlMs(settings);
+    let allFallbackAssets = [];
+    const successfulAlbums = [];
+
+    for (let i = 0; i < fallbackUrls.length; i++) {
+        const url = fallbackUrls[i];
+        if (!url) continue;
+        const isAmazon = url.includes("amazon.") || url.includes("/photos/share/");
+        const isGoogle = url.includes("photos.google.com") || url.includes("photos.app.goo.gl");
+
+        let cacheKey = "";
+        let fetcher = null;
+
+        if (isAmazon) {
+            const amazonInfo = parseAmazonShare(url);
+            if (amazonInfo) {
+                cacheKey = "amz_" + amazonInfo.shareId;
+                fetcher = () => {
+                    const payload = fetchAmazonPhotos(amazonInfo.origin, amazonInfo.shareId, log);
+                    if (payload && payload.images && payload.images.length > 0) {
+                        return { images: payload.images, albumName: payload.albumName || "Amazon Photos" };
+                    }
+                    return null;
+                };
+            }
+        } else if (isGoogle) {
+            const urlMatch = url.match(/(https?:\/\/[^\s]+)/);
+            const cleanUrl = urlMatch ? urlMatch[1] : url;
+            cacheKey = "gphoto_" + $security.md5(cleanUrl);
+            fetcher = () => fetchGooglePhotos(cleanUrl, log);
+        }
+
+        if (!cacheKey || !fetcher) continue;
+
+        let cached = null;
+        try {
+            const rawCache = $app.store().get("flame_cache_" + cacheKey);
+            if (rawCache) cached = JSON.parse(rawCache);
+        } catch (e) {}
+
+        const defaultName = isAmazon ? "Amazon Photos" : "Google Photos";
+        if (cached && cached.expiresAt > now && cached.images && cached.images.length > 0) {
+            allFallbackAssets = allFallbackAssets.concat(cached.images);
+            successfulAlbums.push(cached.albumName || defaultName);
+        } else {
+            const result = fetcher();
+            if (result && result.images && result.images.length > 0) {
+                allFallbackAssets = allFallbackAssets.concat(result.images);
+                successfulAlbums.push(result.albumName || defaultName);
+                const newCache = {
+                    images: result.images,
+                    albumName: result.albumName,
+                    expiresAt: now + cacheTtlMs
+                };
+                try {
+                    writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
+                } catch (e) {}
+            } else if (cached && cached.images && cached.images.length > 0) {
+                allFallbackAssets = allFallbackAssets.concat(cached.images);
+                successfulAlbums.push(cached.albumName || defaultName);
+            }
+        }
+    }
+
+    if (allFallbackAssets.length === 0) return null;
+
+    const albumName = Array.from(new Set(successfulAlbums)).join(" & ");
+    return {
+        assets: allFallbackAssets,
+        albumName,
+        statusText: `Loaded ${allFallbackAssets.length} items from fallback albums (${albumName}).`
+    };
+}
+
+function arrangeSlides(rawAssets, settings) {
+    if (!rawAssets || rawAssets.length === 0) return [];
+    const pinCount = settings.latest_pin_count;
+
+    if (rawAssets.length <= pinCount) {
+        if (!settings.prioritize_videos) return rawAssets;
+        const videos = rawAssets.filter(x => x.type === 'VIDEO');
+        const photos = rawAssets.filter(x => x.type !== 'VIDEO');
+        return videos.concat(photos);
+    }
+
+    const pinned = rawAssets.slice(0, pinCount);
+    const rest = rawAssets.slice(pinCount);
+
+    if (settings.prioritize_videos) {
+        const restVideos = rest.filter(x => x.type === 'VIDEO');
+        const restPhotos = rest.filter(x => x.type !== 'VIDEO');
+        if (settings.randomize) {
+            biasedShuffle(restVideos);
+            biasedShuffle(restPhotos);
+        }
+        return pinned.concat(restVideos.concat(restPhotos));
+    }
+
+    if (settings.randomize) {
+        biasedShuffle(rest);
+        return pinned.concat(rest);
+    }
+
+    return rawAssets;
+}
+
+function formatSlideAssets(images, shareInfo) {
+    if (!images || images.length === 0) return [];
+    const origin = shareInfo ? shareInfo.origin : '';
+    const shareKey = shareInfo ? encodeURIComponent(shareInfo.shareKey) : '';
+    const atQuery = shareInfo && shareInfo.atToken ? `&at=${encodeURIComponent(shareInfo.atToken)}` : '';
+
+    return images.map(img => {
+        if (shareInfo && img.id) {
+            const url = img.type === 'VIDEO'
+                ? `${origin}/api/assets/${img.id}/video/playback?key=${shareKey}${atQuery}`
+                : `${origin}/api/assets/${img.id}/thumbnail?key=${shareKey}&size=preview${atQuery}`;
+            return {
+                url,
+                type: img.type,
+                duration: img.duration || 0
+            };
+        }
+        return {
+            url: img.url,
+            type: img.type || 'IMAGE',
+            duration: img.duration || 0
+        };
+    });
+}
+
 module.exports = {
     getAuthUser,
     getCacheTtlMs,
@@ -502,5 +908,14 @@ module.exports = {
     parseAmazonShare,
     fetchAmazonPhotos,
     fetchGooglePhotos,
-    biasedShuffle
+    biasedShuffle,
+    findOwnedRecord,
+    parseFallbackUrls,
+    isValidHexColor,
+    evictExpiredCache,
+    resolveActiveAlbum,
+    fetchImmichAssets,
+    fetchFallbackAssets,
+    arrangeSlides,
+    formatSlideAssets
 };

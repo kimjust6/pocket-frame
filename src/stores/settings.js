@@ -3,8 +3,7 @@ import { ref } from 'vue';
 import { pb } from '@/lib/pocketbase';
 
 export const useSettingsStore = defineStore('settings', () => {
-    const isDarkMode = ref(localStorage.getItem('theme') !== 'light'); // Default dark
-    const settings = ref({
+    const DEFAULT_SETTINGS = {
         id: '',
         color_primary: '#d9d9d9',
         color_accent: '#50fbc2',
@@ -21,9 +20,19 @@ export const useSettingsStore = defineStore('settings', () => {
         video_repeat_count: 3,
         autoplay_fullscreen: false,
         cache_ttl: 604800,
-    });
+    };
+
+    const isDarkMode = ref(localStorage.getItem('theme') !== 'light'); // Default dark
+    const settings = ref({ ...DEFAULT_SETTINGS });
     const albums = ref([]);
     let pendingFetch = null;
+
+    function resetSettings() {
+        settings.value = { ...DEFAULT_SETTINGS, fallback_urls: [] };
+        albums.value = [];
+        pendingFetch = null;
+        applyCustomColors();
+    }
 
     function initTheme() {
         const saved = localStorage.getItem('theme') || 'dark';
@@ -111,5 +120,6 @@ export const useSettingsStore = defineStore('settings', () => {
         setActiveAlbumId,
         fetchSettingsAndAlbums,
         postSettingsAction,
+        resetSettings,
     };
 });

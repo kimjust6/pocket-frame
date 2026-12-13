@@ -18,12 +18,12 @@ const result = spawnSync(
         'pocketbase-typegen',
         '-o', outFile,
         '-u', process.env.PB_TYPEGEN_URL,
-        '--email', `"${process.env.PB_TYPEGEN_EMAIL}"`,
-        '-p', `"${process.env.PB_TYPEGEN_PASSWORD}"`
+        '--email', process.env.PB_TYPEGEN_EMAIL,
+        '-p', process.env.PB_TYPEGEN_PASSWORD
     ],
     {
         stdio: 'inherit',
-        shell: true,
+        shell: process.platform === 'win32',
         env: process.env,
     },
 )

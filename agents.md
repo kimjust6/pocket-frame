@@ -28,7 +28,7 @@ This document provides context, architectural decisions, conventions, and instru
 ```
 pocket-frame/
 ├── index.html                 # Vite HTML entry point (fonts, metadata, root mount)
-├── vite.config.js             # Vite configuration (proxies /api to 8090, outputs to pb_public/)
+├── vite.config.mjs            # Vite configuration (proxies /api to 8090, outputs to pb_public/)
 ├── tailwind.config.js         # Tailwind & DaisyUI theme configuration
 ├── postcss.config.cjs         # PostCSS configuration (Tailwind & Autoprefixer)
 ├── package.json               # Dependencies and npm scripts

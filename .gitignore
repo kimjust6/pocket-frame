@@ -16,6 +16,8 @@
 
 # production
 /build
+/pb_public
+/dist
 
 # misc
 .DS_Store

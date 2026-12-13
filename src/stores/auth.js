@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { pb } from '@/lib/pocketbase';
+import { pb, getFileUrl } from '@/lib/pocketbase';
 
 export const useAuthStore = defineStore('auth', () => {
     const user = ref(pb.authStore.model);
@@ -8,6 +8,16 @@ export const useAuthStore = defineStore('auth', () => {
 
     const isAuthenticated = computed(() => {
         return pb.authStore.isValid && !!user.value;
+    });
+
+    const userInitial = computed(() => {
+        const email = user.value?.email || 'U';
+        return email.charAt(0).toUpperCase();
+    });
+
+    const avatarUrl = computed(() => {
+        if (!user.value?.avatar) return '';
+        return getFileUrl(user.value, user.value.avatar);
     });
 
     pb.authStore.onChange((newToken, newModel) => {
@@ -69,22 +79,33 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function completeOAuth(state, code) {
-        const stored = JSON.parse(localStorage.getItem('pp_oauth_state') || 'null');
+        let stored = null;
+        try {
+            stored = JSON.parse(localStorage.getItem('pp_oauth_state') || 'null');
+        } catch {
+            stored = null;
+        }
         if (!stored) throw new Error('Missing stored OAuth session state.');
-        if (stored.state !== state) throw new Error('OAuth state mismatch. Please try again.');
+        if (stored.state !== state) {
+            localStorage.removeItem('pp_oauth_state');
+            throw new Error('OAuth state mismatch. Please try again.');
+        }
 
-        const authData = await pb.collection('users').authWithOAuth2Code(
-            stored.name,
-            code,
-            stored.codeVerifier,
-            stored.redirectURL,
-            { emailVisibility: false }
-        );
+        try {
+            const authData = await pb.collection('users').authWithOAuth2Code(
+                stored.name,
+                code,
+                stored.codeVerifier,
+                stored.redirectURL,
+                { emailVisibility: false }
+            );
 
-        user.value = authData.record;
-        token.value = authData.token;
-        localStorage.removeItem('pp_oauth_state');
-        return authData;
+            user.value = authData.record;
+            token.value = authData.token;
+            return authData;
+        } finally {
+            localStorage.removeItem('pp_oauth_state');
+        }
     }
 
     function updateUserRecord(record) {
@@ -103,6 +124,8 @@ export const useAuthStore = defineStore('auth', () => {
         user,
         token,
         isAuthenticated,
+        userInitial,
+        avatarUrl,
         refreshAuth,
         login,
         register,

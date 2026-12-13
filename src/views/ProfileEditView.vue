@@ -17,17 +17,13 @@
                         <!-- Avatar Section -->
                         <div class="flex flex-col sm:flex-row items-center gap-6">
                             <div class="avatar">
-                                <div class="w-24 h-24 rounded-full ring-2 ring-primary ring-offset-base-100 ring-offset-2 overflow-hidden shadow">
-                                    <img
-                                        v-if="previewAvatarUrl || currentAvatarUrl"
-                                        :src="previewAvatarUrl || currentAvatarUrl"
-                                        alt="Avatar Preview"
-                                        class="w-full h-full object-cover"
-                                    />
-                                    <div v-else class="bg-primary text-primary-content w-full h-full flex items-center justify-center text-3xl font-bold">
-                                        {{ userInitial }}
-                                    </div>
-                                </div>
+                                <UserAvatar
+                                    :src="previewAvatarUrl || authStore.avatarUrl"
+                                    :initial="authStore.userInitial"
+                                    alt="Avatar Preview"
+                                    container-class="w-24 h-24 ring-2 ring-primary ring-offset-base-100 ring-offset-2 shadow"
+                                    fallback-class="bg-primary text-primary-content text-3xl"
+                                />
                             </div>
                             <div class="space-y-2 text-center sm:text-left">
                                 <label class="label-text text-xs font-semibold block">Change Avatar Photo</label>
@@ -93,9 +89,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch } from 'vue';
+import { ref, reactive, computed, watch, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { pb, getFileUrl } from '@/lib/pocketbase';
+import UserAvatar from '@/components/UserAvatar.vue';
+import { pb } from '@/lib/pocketbase';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
@@ -114,16 +111,6 @@ const form = reactive({
     bio: '',
 });
 
-const userInitial = computed(() => {
-    const email = user.value?.email || 'U';
-    return email.charAt(0).toUpperCase();
-});
-
-const currentAvatarUrl = computed(() => {
-    if (!user.value || !user.value.avatar) return '';
-    return getFileUrl(user.value, user.value.avatar);
-});
-
 watch(
     user,
     (u) => {
@@ -136,9 +123,20 @@ watch(
     { immediate: true }
 );
 
+function revokePreviewUrl() {
+    if (previewAvatarUrl.value && previewAvatarUrl.value.startsWith('blob:')) {
+        URL.revokeObjectURL(previewAvatarUrl.value);
+    }
+}
+
 function onFileChange(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+        toastStore.warning('Please select a valid image file.');
+        e.target.value = '';
+        return;
+    }
     const maxBytes = 5 * 1024 * 1024;
     if (file.size > maxBytes) {
         toastStore.warning('Avatar image must be 5MB or smaller.');
@@ -146,12 +144,13 @@ function onFileChange(e) {
         return;
     }
     selectedFile = file;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-        previewAvatarUrl.value = event.target.result;
-    };
-    reader.readAsDataURL(file);
+    revokePreviewUrl();
+    previewAvatarUrl.value = URL.createObjectURL(file);
 }
+
+onUnmounted(() => {
+    revokePreviewUrl();
+});
 
 async function handleSubmit() {
     if (!user.value) return;

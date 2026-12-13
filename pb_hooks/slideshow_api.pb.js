@@ -11,107 +11,14 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
         return e.json(401, { error: "Authentication required" });
     }
 
-    const log = (msg) => {};
-
-    // Evict expired entries from Go-native store
-    const nowTime = Date.now();
-    let lastEviction = 0;
-    try {
-        lastEviction = parseInt($app.store().get("flame_cache_last_eviction") || "0", 10);
-    } catch (err) {}
-
-    if (nowTime - lastEviction > 300000) {
-        let cacheKeys = [];
-        try {
-            const rawKeys = $app.store().get("flame_cache_keys");
-            if (rawKeys) cacheKeys = JSON.parse(rawKeys);
-        } catch (err) {}
-
-        const nextCacheKeys = [];
-        let cacheKeysChanged = false;
-        for (let i = 0; i < cacheKeys.length; i++) {
-            const entry = cacheKeys[i];
-            if (!entry) continue;
-            let key = "";
-            let expiresAt = 0;
-            if (typeof entry === 'object' && entry !== null && entry.key) {
-                key = entry.key;
-                expiresAt = entry.expiresAt || 0;
-            } else if (typeof entry === 'string') {
-                key = entry;
-                try {
-                    const rawCache = $app.store().get("flame_cache_" + key);
-                    if (rawCache) {
-                        const cached = JSON.parse(rawCache);
-                        expiresAt = cached.expiresAt || 0;
-                    }
-                } catch (err) {}
-                cacheKeysChanged = true;
-            }
-            if (!key) {
-                cacheKeysChanged = true;
-                continue;
-            }
-            if (expiresAt < nowTime) {
-                $app.store().remove("flame_cache_" + key);
-                cacheKeysChanged = true;
-            } else {
-                nextCacheKeys.push({ key, expiresAt });
-            }
-        }
-        if (cacheKeysChanged) {
-            $app.store().set("flame_cache_keys", JSON.stringify(nextCacheKeys));
-        }
-        try {
-            $app.store().set("flame_cache_last_eviction", nowTime.toString());
-        } catch (err) {}
-    }
+    const log = () => {};
+    helpers.evictExpiredCache();
 
     let settings = helpers.getDefaultSettings();
-
     try {
         const loaded = helpers.getOrCreateUserSettings(user.id);
-        const record = loaded.record;
         settings = loaded.settings;
-
-        if (record) {
-            let activeAlbum = null;
-            if (settings.active_album) {
-                try {
-                    const candidate = $app.findRecordById("flame_albums", settings.active_album);
-                    if (candidate && candidate.getString("user") === user.id) {
-                        activeAlbum = candidate;
-                    }
-                } catch (err) {}
-            }
-
-            if (!activeAlbum) {
-                try {
-                    const albums = $app.findRecordsByFilter("flame_albums", "user = {:user}", "order,created", 1, 0, { user: user.id });
-                    if (albums && albums.length > 0) {
-                        activeAlbum = albums[0];
-                        record.set("active_album", activeAlbum.id);
-                        $app.save(record);
-                    }
-                } catch (err) {}
-            }
-
-            if (activeAlbum) {
-                settings.search_engine = activeAlbum.getString("immich_url") || "";
-                settings.fallback_url = activeAlbum.getString("amazon_url") || "";
-                let fallbackUrls = [];
-                try {
-                    const rawStr = activeAlbum.getString("fallback_urls");
-                    if (rawStr) fallbackUrls = JSON.parse(rawStr);
-                } catch (err) {}
-                if ((!fallbackUrls || fallbackUrls.length === 0) && settings.fallback_url) {
-                    fallbackUrls = [settings.fallback_url];
-                }
-                settings.fallback_urls = fallbackUrls;
-                settings.albumName = activeAlbum.getString("name") || "";
-                settings.active_album = activeAlbum.id;
-            }
-        }
+        helpers.resolveActiveAlbum(user.id, loaded.record, settings);
     } catch (err) {
         console.error("[slideshow_api] Error loading settings:", err);
     }
@@ -120,211 +27,38 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
     let images = [];
     let statusText = 'Loading slideshow...';
     let albumName = settings.albumName || '';
+    let shareInfo = null;
     const shareUrl = settings.search_engine || '';
 
     if (shareUrl) {
-        const info = helpers.parseShareInfo(shareUrl);
-        if (info) {
-            const cacheKey = info.shareKey;
-            let cached = null;
-            try {
-                const rawCache = $app.store().get("flame_cache_" + cacheKey);
-                if (rawCache) cached = JSON.parse(rawCache);
-            } catch (err) {}
-
-            const now = Date.now();
-            const CACHE_TTL_MS = helpers.getCacheTtlMs(settings);
-
-            if (cached && cached.expiresAt > now && cached.assets && cached.assets.length > 0) {
-                rawAssets = cached.assets;
-                albumName = cached.albumName || albumName;
-                statusText = `Loaded ${rawAssets.length} items from Immich (cached).`;
-            } else {
-                const payload = helpers.fetchSharePayload(info.origin, info.shareKey, info.atToken, log);
-                let assetIds = [];
-                if (payload) {
-                    if (payload.album && payload.album.albumName) {
-                        albumName = payload.album.albumName;
-                    }
-                    const directAssetIds = [];
-                    helpers.collectAssetIds(payload.assets || [], directAssetIds);
-                    if (directAssetIds.length > 0) {
-                        assetIds = directAssetIds;
-                    } else if (payload.album && payload.album.id) {
-                        const albumId = payload.album.id;
-                        const encodedKey = encodeURIComponent(info.shareKey);
-                        const atQuery = info.atToken ? `&at=${encodeURIComponent(info.atToken)}` : '';
-                        try {
-                            const bucketsUrl = `${info.origin}/api/timeline/buckets?key=${encodedKey}&albumId=${albumId}${atQuery}`;
-                            const bucketsRes = $http.send({
-                                url: bucketsUrl,
-                                method: "GET",
-                                headers: { "accept": "application/json" },
-                                timeout: 10
-                            });
-                            if (bucketsRes.statusCode === 200 && bucketsRes.json) {
-                                const buckets = bucketsRes.json;
-                                let totalCount = 0;
-                                for (const bucket of buckets) {
-                                    if (totalCount >= 5000) break;
-                                    try {
-                                        const bucketUrl = `${info.origin}/api/timeline/bucket?key=${encodedKey}&albumId=${albumId}&timeBucket=${encodeURIComponent(bucket.timeBucket)}${atQuery}`;
-                                        const bucketRes = $http.send({
-                                            url: bucketUrl,
-                                            method: "GET",
-                                            headers: { "accept": "application/json" },
-                                            timeout: 10
-                                        });
-                                        if (bucketRes.statusCode === 200 && bucketRes.json && Array.isArray(bucketRes.json.id)) {
-                                            const ids = bucketRes.json.id;
-                                            const isImageArray = bucketRes.json.isImage || [];
-                                            const durationArray = bucketRes.json.duration || [];
-                                            for (let i = 0; i < ids.length; i++) {
-                                                const isImg = isImageArray[i] !== false;
-                                                const durMs = durationArray[i] || 0;
-                                                assetIds.push({
-                                                    id: ids[i],
-                                                    type: isImg ? 'IMAGE' : 'VIDEO',
-                                                    duration: durMs ? Math.round(durMs / 1000) : 0
-                                                });
-                                            }
-                                            totalCount += ids.length;
-                                        }
-                                    } catch (bErr) {}
-                                }
-                            }
-                        } catch (bErr) {}
-                    }
-                }
-
-                if (assetIds.length > 0) {
-                    rawAssets = assetIds;
-                    statusText = `Loaded ${rawAssets.length} item${rawAssets.length === 1 ? '' : 's'} from Immich.`;
-                    const newCache = {
-                        assets: rawAssets,
-                        albumName: albumName,
-                        expiresAt: now + CACHE_TTL_MS
-                    };
-                    try {
-                        helpers.writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
-                    } catch (sErr) {}
-                } else if (cached && cached.assets && cached.assets.length > 0) {
-                    rawAssets = cached.assets;
-                    albumName = cached.albumName || albumName;
-                    statusText = `Loaded ${rawAssets.length} items from Immich (stale cache).`;
-                }
+        const immichResult = helpers.fetchImmichAssets(shareUrl, settings, log);
+        if (immichResult) {
+            shareInfo = immichResult.shareInfo;
+            if (immichResult.albumName) albumName = immichResult.albumName;
+            if (immichResult.assets.length > 0) {
+                rawAssets = immichResult.assets;
+                statusText = immichResult.statusText;
             }
         }
     }
 
-    // Fallbacks if Immich had no assets
     if (rawAssets.length === 0 && settings.fallback_urls && settings.fallback_urls.length > 0) {
-        const now = Date.now();
-        const CACHE_TTL_MS = helpers.getCacheTtlMs(settings);
-        let allFallbackAssets = [];
-        let successfulAlbums = [];
-
-        for (let i = 0; i < settings.fallback_urls.length; i++) {
-            const url = settings.fallback_urls[i];
-            if (!url) continue;
-            const isAmazon = url.includes("amazon.") || url.includes("/photos/share/");
-            const isGoogle = url.includes("photos.google.com") || url.includes("photos.app.goo.gl");
-
-            let cacheKey = "";
-            let fetcher = null;
-
-            if (isAmazon) {
-                const amazonInfo = helpers.parseAmazonShare(url);
-                if (amazonInfo) {
-                    cacheKey = "amz_" + amazonInfo.shareId;
-                    fetcher = () => {
-                        const payload = helpers.fetchAmazonPhotos(amazonInfo.origin, amazonInfo.shareId, log);
-                        if (payload && payload.images && payload.images.length > 0) {
-                            return { images: payload.images, albumName: payload.albumName || "Amazon Photos" };
-                        }
-                        return null;
-                    };
-                }
-            } else if (isGoogle) {
-                const urlMatch = url.match(/(https?:\/\/[^\s]+)/);
-                const cleanUrl = urlMatch ? urlMatch[1] : url;
-                cacheKey = "gphoto_" + $security.md5(cleanUrl);
-                fetcher = () => helpers.fetchGooglePhotos(cleanUrl, log);
-            }
-
-            if (cacheKey && fetcher) {
-                let cached = null;
-                try {
-                    const rawCache = $app.store().get("flame_cache_" + cacheKey);
-                    if (rawCache) cached = JSON.parse(rawCache);
-                } catch (e) {}
-
-                if (cached && cached.expiresAt > now && cached.images && cached.images.length > 0) {
-                    allFallbackAssets = allFallbackAssets.concat(cached.images);
-                    successfulAlbums.push(cached.albumName || (isAmazon ? "Amazon Photos" : "Google Photos"));
-                } else {
-                    const result = fetcher();
-                    if (result && result.images && result.images.length > 0) {
-                        allFallbackAssets = allFallbackAssets.concat(result.images);
-                        successfulAlbums.push(result.albumName || (isAmazon ? "Amazon Photos" : "Google Photos"));
-                        const newCache = {
-                            images: result.images,
-                            albumName: result.albumName,
-                            expiresAt: now + CACHE_TTL_MS
-                        };
-                        try {
-                            helpers.writeCacheEntry(cacheKey, newCache, newCache.expiresAt);
-                        } catch (e) {}
-                    } else if (cached && cached.images && cached.images.length > 0) {
-                        allFallbackAssets = allFallbackAssets.concat(cached.images);
-                        successfulAlbums.push(cached.albumName || (isAmazon ? "Amazon Photos" : "Google Photos"));
-                    }
-                }
-            }
-        }
-
-        if (allFallbackAssets.length > 0) {
-            rawAssets = allFallbackAssets;
-            const uniqueAlbums = Array.from(new Set(successfulAlbums));
-            albumName = uniqueAlbums.join(" & ");
-            statusText = `Loaded ${rawAssets.length} items from fallback albums (${albumName}).`;
+        const fallbackResult = helpers.fetchFallbackAssets(settings.fallback_urls, settings, log);
+        if (fallbackResult) {
+            rawAssets = fallbackResult.assets;
+            albumName = fallbackResult.albumName;
+            statusText = fallbackResult.statusText;
         }
     }
 
     if (rawAssets.length === 0 && !statusText.includes('fallback')) {
-        statusText = 'No valid Immich share URL configured.';
+        statusText = (settings.fallback_urls && settings.fallback_urls.length > 0 && !shareUrl)
+            ? 'Unable to load images from fallback albums.'
+            : 'No valid Immich share URL configured.';
     }
 
-    // Post processing
     if (rawAssets.length > 0) {
-        const pinCount = settings.latest_pin_count;
-        if (rawAssets.length > pinCount) {
-            const pinned = rawAssets.slice(0, pinCount);
-            const rest = rawAssets.slice(pinCount);
-
-            if (settings.prioritize_videos) {
-                let restVideos = rest.filter(x => x.type === 'VIDEO');
-                let restPhotos = rest.filter(x => x.type !== 'VIDEO');
-                if (settings.randomize) {
-                    helpers.biasedShuffle(restVideos);
-                    helpers.biasedShuffle(restPhotos);
-                }
-                images = pinned.concat(restVideos.concat(restPhotos));
-            } else if (settings.randomize) {
-                helpers.biasedShuffle(rest);
-                images = pinned.concat(rest);
-            } else {
-                images = rawAssets;
-            }
-        } else {
-            if (settings.prioritize_videos) {
-                let videos = rawAssets.filter(x => x.type === 'VIDEO');
-                let photos = rawAssets.filter(x => x.type !== 'VIDEO');
-                images = videos.concat(photos);
-            } else {
-                images = rawAssets;
-            }
-        }
+        images = helpers.arrangeSlides(rawAssets, settings);
     } else if (shareUrl) {
         const fallback = helpers.fetchOgImageFallback(shareUrl, log);
         if (fallback && fallback.length > 0) {
@@ -335,50 +69,7 @@ routerAdd("GET", "/api/custom/slideshow", (e) => {
         }
     }
 
-    let shareInfo = null;
-    if (shareUrl) {
-        const info = helpers.parseShareInfo(shareUrl);
-        if (info) {
-            shareInfo = {
-                origin: info.origin,
-                shareKey: info.shareKey,
-                atToken: info.atToken
-            };
-        }
-    }
-
-    if (images && images.length > 0) {
-        if (shareInfo) {
-            const origin = shareInfo.origin;
-            const shareKey = encodeURIComponent(shareInfo.shareKey);
-            const atQuery = shareInfo.atToken ? `&at=${encodeURIComponent(shareInfo.atToken)}` : '';
-            images = images.map(img => {
-                if (img.id) {
-                    const url = img.type === 'VIDEO'
-                        ? `${origin}/api/assets/${img.id}/video/playback?key=${shareKey}${atQuery}`
-                        : `${origin}/api/assets/${img.id}/thumbnail?key=${shareKey}&size=preview${atQuery}`;
-                    return {
-                        url,
-                        type: img.type,
-                        duration: img.duration || 0
-                    };
-                }
-                return {
-                    url: img.url,
-                    type: img.type || 'IMAGE',
-                    duration: img.duration || 0
-                };
-            });
-        } else {
-            images = images.map(img => {
-                return {
-                    url: img.url,
-                    type: img.type || 'IMAGE',
-                    duration: img.duration || 0
-                };
-            });
-        }
-    }
+    images = helpers.formatSlideAssets(images, shareInfo);
 
     return e.json(200, {
         settings,
@@ -397,28 +88,17 @@ routerAdd("GET", "/api/custom/settings", (e) => {
         return e.json(401, { error: "Authentication required" });
     }
 
-    const userFilter = "user = {:user}";
-    const filterParams = { user: user.id };
     let settings = helpers.getDefaultSettings();
-
     let albums = [];
     try {
         const loaded = helpers.getOrCreateUserSettings(user.id);
         settings = loaded.settings;
 
-        const albumRecords = $app.findRecordsByFilter("flame_albums", userFilter, "order,created", 100, 0, filterParams);
+        const albumRecords = $app.findRecordsByFilter("flame_albums", "user = {:user}", "order,created", 100, 0, { user: user.id });
         if (albumRecords && albumRecords.length > 0) {
             albums = albumRecords.map(rec => {
-                let fallbackUrls = [];
-                try {
-                    const rawStr = rec.getString("fallback_urls");
-                    if (rawStr) fallbackUrls = JSON.parse(rawStr);
-                } catch (e) {}
                 const amzUrl = rec.getString("amazon_url");
-                if ((!fallbackUrls || fallbackUrls.length === 0) && amzUrl) {
-                    fallbackUrls = [amzUrl];
-                }
-
+                const fallbackUrls = helpers.parseFallbackUrls(rec.getString("fallback_urls"), amzUrl);
                 return {
                     id: rec.id,
                     name: rec.getString("name"),
@@ -446,22 +126,29 @@ routerAdd("POST", "/api/custom/settings", (e) => {
 
     let body = {};
     try {
-        const data = $apis.requestData(e);
-        if (data) body = data;
-    } catch (err) {}
+        const info = e.requestInfo();
+        if (info && info.body) body = info.body;
+    } catch (err) {
+        return e.json(400, { error: "Invalid request body" });
+    }
 
     const action = body.action;
+    const actionHandlers = {
+        save_settings: () => {
+            const record = body.settings_id
+                ? helpers.findOwnedRecord("flame_settings", body.settings_id, user.id)
+                : helpers.getOrCreateUserSettings(user.id).record;
+            if (!record) return e.json(403, { error: "Forbidden" });
 
-    try {
-        if (action === 'save_settings') {
-            const settingsId = body.settings_id;
-            const record = settingsId ? $app.findRecordById("flame_settings", settingsId) : null;
-            if (!record || record.getString("user") !== user.id) {
-                return e.json(403, { error: "Forbidden" });
+            if (body.color_primary !== undefined && helpers.isValidHexColor(body.color_primary)) {
+                record.set("color_primary", body.color_primary.trim());
             }
-            if (body.color_primary !== undefined) record.set("color_primary", body.color_primary);
-            if (body.color_accent !== undefined) record.set("color_accent", body.color_accent);
-            if (body.color_background !== undefined) record.set("color_background", body.color_background);
+            if (body.color_accent !== undefined && helpers.isValidHexColor(body.color_accent)) {
+                record.set("color_accent", body.color_accent.trim());
+            }
+            if (body.color_background !== undefined && helpers.isValidHexColor(body.color_background)) {
+                record.set("color_background", body.color_background.trim());
+            }
             if (body.randomize !== undefined) record.set("randomize", !!body.randomize);
             if (body.prioritize_videos !== undefined) record.set("prioritize_videos", !!body.prioritize_videos);
             if (body.autoplay_fullscreen !== undefined) record.set("autoplay_fullscreen", !!body.autoplay_fullscreen);
@@ -470,12 +157,11 @@ routerAdd("POST", "/api/custom/settings", (e) => {
             if (body.video_repeat_threshold !== undefined) record.set("video_repeat_threshold", helpers.parseIntWithDefault(body.video_repeat_threshold, 5, 0));
             if (body.video_repeat_count !== undefined) record.set("video_repeat_count", helpers.parseIntWithDefault(body.video_repeat_count, 3, 1));
             if (body.cache_ttl !== undefined) record.set("cache_ttl", helpers.parseIntWithDefault(body.cache_ttl, 604800, 1));
+
             if (body.active_album !== undefined) {
                 if (body.active_album) {
-                    const album = $app.findRecordById("flame_albums", body.active_album);
-                    if (!album || album.getString("user") !== user.id) {
-                        return e.json(403, { error: "Forbidden" });
-                    }
+                    const album = helpers.findOwnedRecord("flame_albums", body.active_album, user.id);
+                    if (!album) return e.json(403, { error: "Forbidden" });
                     record.set("active_album", album.id);
                 } else {
                     record.set("active_album", null);
@@ -483,100 +169,105 @@ routerAdd("POST", "/api/custom/settings", (e) => {
             }
             $app.save(record);
             return e.json(200, { success: true });
-        }
+        },
 
-        if (action === 'create_album') {
+        create_album: () => {
             const collection = $app.findCollectionByNameOrId("flame_albums");
             const record = new Record(collection);
             record.set("user", user.id);
-            record.set("name", body.name || "Untitled Album");
-            record.set("immich_url", body.immich_url || "");
-            record.set("amazon_url", body.amazon_url || "");
-            let fallbackUrls = body.fallback_urls || [];
-            if (typeof fallbackUrls === 'string') {
-                try { fallbackUrls = JSON.parse(fallbackUrls); } catch (err) { fallbackUrls = [fallbackUrls]; }
-            }
-            record.set("fallback_urls", fallbackUrls);
+            record.set("name", (typeof body.name === 'string' && body.name.trim()) ? body.name.trim() : "Untitled Album");
+            record.set("immich_url", typeof body.immich_url === 'string' ? body.immich_url.trim() : "");
+            record.set("amazon_url", typeof body.amazon_url === 'string' ? body.amazon_url.trim() : "");
+            record.set("fallback_urls", helpers.parseFallbackUrls(body.fallback_urls));
             record.set("order", helpers.parseIntWithDefault(body.order, 0, 0));
             $app.save(record);
             return e.json(200, { success: true, id: record.id });
-        }
+        },
 
-        if (action === 'update_album') {
-            const albumId = body.album_id;
-            const record = albumId ? $app.findRecordById("flame_albums", albumId) : null;
-            if (!record || record.getString("user") !== user.id) {
-                return e.json(403, { error: "Forbidden" });
+        update_album: () => {
+            const record = helpers.findOwnedRecord("flame_albums", body.album_id, user.id);
+            if (!record) return e.json(403, { error: "Forbidden" });
+
+            if (body.name !== undefined && typeof body.name === 'string' && body.name.trim()) {
+                record.set("name", body.name.trim());
             }
-            if (body.name !== undefined) record.set("name", body.name);
-            if (body.immich_url !== undefined) record.set("immich_url", body.immich_url || "");
-            if (body.amazon_url !== undefined) record.set("amazon_url", body.amazon_url || "");
-            let fallbackUrls = body.fallback_urls || [];
-            if (typeof fallbackUrls === 'string') {
-                try { fallbackUrls = JSON.parse(fallbackUrls); } catch (err) { fallbackUrls = [fallbackUrls]; }
+            if (body.immich_url !== undefined) {
+                record.set("immich_url", typeof body.immich_url === 'string' ? body.immich_url.trim() : "");
             }
-            record.set("fallback_urls", fallbackUrls);
+            if (body.amazon_url !== undefined) {
+                record.set("amazon_url", typeof body.amazon_url === 'string' ? body.amazon_url.trim() : "");
+            }
+            if (body.fallback_urls !== undefined) {
+                record.set("fallback_urls", helpers.parseFallbackUrls(body.fallback_urls));
+            }
             $app.save(record);
             return e.json(200, { success: true });
-        }
+        },
 
-        if (action === 'delete_album') {
-            const albumId = body.album_id;
-            const record = albumId ? $app.findRecordById("flame_albums", albumId) : null;
-            if (!record || record.getString("user") !== user.id) {
-                return e.json(403, { error: "Forbidden" });
-            }
+        delete_album: () => {
+            const record = helpers.findOwnedRecord("flame_albums", body.album_id, user.id);
+            if (!record) return e.json(403, { error: "Forbidden" });
+
             $app.delete(record);
-            const userFilter = "user = {:user}";
-            const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, { user: user.id });
-            const settingsRecord = records && records.length ? records[0] : null;
-            if (settingsRecord && settingsRecord.getString("active_album") === albumId) {
-                const albums = $app.findRecordsByFilter("flame_albums", userFilter, "order,created", 1, 0, { user: user.id });
-                if (albums && albums.length > 0) {
-                    settingsRecord.set("active_album", albums[0].id);
-                } else {
-                    settingsRecord.set("active_album", null);
-                }
+            const loaded = helpers.getOrCreateUserSettings(user.id);
+            const settingsRecord = loaded.record;
+            if (settingsRecord && settingsRecord.getString("active_album") === body.album_id) {
+                const albums = $app.findRecordsByFilter("flame_albums", "user = {:user}", "order,created", 1, 0, { user: user.id });
+                settingsRecord.set("active_album", albums && albums.length > 0 ? albums[0].id : null);
                 $app.save(settingsRecord);
             }
             return e.json(200, { success: true });
-        }
+        },
 
-        if (action === 'swap_albums') {
-            const albumA = body.albumA_id ? $app.findRecordById("flame_albums", body.albumA_id) : null;
-            const albumB = body.albumB_id ? $app.findRecordById("flame_albums", body.albumB_id) : null;
-            if (!albumA || !albumB || albumA.getString("user") !== user.id || albumB.getString("user") !== user.id) {
-                return e.json(403, { error: "Forbidden" });
+        swap_albums: () => {
+            if (body.ordered_ids && typeof body.ordered_ids.length === 'number' && body.ordered_ids.length > 0) {
+                const recordsToUpdate = [];
+                for (let idx = 0; idx < body.ordered_ids.length; idx++) {
+                    const rec = helpers.findOwnedRecord("flame_albums", body.ordered_ids[idx], user.id);
+                    if (!rec) return e.json(403, { error: "Forbidden" });
+                    recordsToUpdate.push({ rec, order: idx });
+                }
+                for (let idx = 0; idx < recordsToUpdate.length; idx++) {
+                    const item = recordsToUpdate[idx];
+                    item.rec.set("order", item.order);
+                    $app.save(item.rec);
+                }
+                return e.json(200, { success: true });
             }
-            const orderA = helpers.parseIntWithDefault(body.albumA_order, 0, 0);
-            const orderB = helpers.parseIntWithDefault(body.albumB_order, 0, 0);
-            albumA.set("order", orderA);
-            albumB.set("order", orderB);
+
+            const albumA = helpers.findOwnedRecord("flame_albums", body.albumA_id, user.id);
+            const albumB = helpers.findOwnedRecord("flame_albums", body.albumB_id, user.id);
+            if (!albumA || !albumB) return e.json(403, { error: "Forbidden" });
+
+            albumA.set("order", helpers.parseIntWithDefault(body.albumA_order, 0, 0));
+            albumB.set("order", helpers.parseIntWithDefault(body.albumB_order, 0, 0));
             $app.save(albumA);
             $app.save(albumB);
             return e.json(200, { success: true });
-        }
+        },
 
-        if (action === 'set_active_album') {
+        set_active_album: () => {
             let targetAlbumId = null;
             if (body.album_id) {
-                const album = $app.findRecordById("flame_albums", body.album_id);
-                if (!album || album.getString("user") !== user.id) {
-                    return e.json(403, { error: "Forbidden" });
-                }
+                const album = helpers.findOwnedRecord("flame_albums", body.album_id, user.id);
+                if (!album) return e.json(403, { error: "Forbidden" });
                 targetAlbumId = album.id;
             }
-            const userFilter = "user = {:user}";
-            const records = $app.findRecordsByFilter("flame_settings", userFilter, "", 1, 0, { user: user.id });
-            const settingsRecord = records && records.length ? records[0] : null;
-            if (settingsRecord) {
-                settingsRecord.set("active_album", targetAlbumId);
-                $app.save(settingsRecord);
+            const loaded = helpers.getOrCreateUserSettings(user.id);
+            if (loaded.record) {
+                loaded.record.set("active_album", targetAlbumId);
+                $app.save(loaded.record);
             }
             return e.json(200, { success: true });
         }
+    };
 
-        return e.json(400, { error: "Unknown action: " + action });
+    try {
+        const handler = actionHandlers[action];
+        if (!handler) {
+            return e.json(400, { error: "Unknown action: " + action });
+        }
+        return handler();
     } catch (err) {
         return e.json(500, { error: err.message });
     }

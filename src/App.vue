@@ -31,6 +31,8 @@ watch(
             try {
                 await settingsStore.fetchSettingsAndAlbums();
             } catch (e) {}
+        } else {
+            settingsStore.resetSettings();
         }
     },
     { immediate: true }

@@ -15,20 +15,13 @@
                         <!-- Avatar -->
                         <div class="flex-shrink-0">
                             <div class="avatar placeholder">
-                                <div class="w-32 md:w-40 rounded-full ring-4 ring-primary/20 ring-offset-base-100 ring-offset-4 overflow-hidden shadow-xl shadow-primary/10 transition-transform hover:scale-105 duration-300">
-                                    <img
-                                        v-if="avatarUrl"
-                                        :src="avatarUrl"
-                                        alt="Avatar"
-                                        class="w-full h-full object-cover"
-                                    />
-                                    <div
-                                        v-else
-                                        class="bg-gradient-to-br from-primary to-secondary text-primary-content w-full h-full flex items-center justify-center text-5xl font-bold"
-                                    >
-                                        {{ userInitial }}
-                                    </div>
-                                </div>
+                                <UserAvatar
+                                    :src="authStore.avatarUrl"
+                                    :initial="authStore.userInitial"
+                                    alt="Avatar"
+                                    container-class="w-32 md:w-40 ring-4 ring-primary/20 ring-offset-base-100 ring-offset-4 shadow-xl shadow-primary/10 transition-transform hover:scale-105 duration-300"
+                                    fallback-class="bg-gradient-to-br from-primary to-secondary text-primary-content text-5xl"
+                                />
                             </div>
                         </div>
 
@@ -101,21 +94,11 @@
 
 <script setup>
 import { computed, onMounted } from 'vue';
+import UserAvatar from '@/components/UserAvatar.vue';
 import { useAuthStore } from '@/stores/auth';
-import { getFileUrl } from '@/lib/pocketbase';
 
 const authStore = useAuthStore();
 const user = computed(() => authStore.user);
-
-const userInitial = computed(() => {
-    const email = user.value?.email || 'U';
-    return email.charAt(0).toUpperCase();
-});
-
-const avatarUrl = computed(() => {
-    if (!user.value || !user.value.avatar) return '';
-    return getFileUrl(user.value, user.value.avatar);
-});
 
 const memberSinceDate = computed(() => {
     if (!user.value?.created) return 'Recent';

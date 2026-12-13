@@ -51,25 +51,21 @@
                 <!-- Avatar / User Profile Dropdown -->
                 <div v-if="authStore.isAuthenticated" class="dropdown dropdown-end">
                     <div tabindex="0" role="button" aria-label="User menu" aria-haspopup="true" class="avatar btn btn-circle btn-ghost">
-                        <div class="w-10 overflow-hidden rounded-full ring ring-primary ring-offset-2 ring-offset-base-100 transition-all duration-200 hover:ring-accent">
-                            <img
-                                v-if="avatarUrl"
-                                :src="avatarUrl"
-                                alt="User Avatar"
-                                class="h-full w-full object-cover"
-                            />
-                            <span v-else class="flex h-full w-full items-center justify-center bg-neutral text-xl font-bold text-neutral-content">
-                                {{ userInitial }}
-                            </span>
-                        </div>
+                        <UserAvatar
+                            :src="authStore.avatarUrl"
+                            :initial="authStore.userInitial"
+                            alt="User Avatar"
+                            container-class="w-10 ring ring-primary ring-offset-2 ring-offset-base-100 transition-all duration-200 hover:ring-accent"
+                            fallback-class="bg-neutral text-xl text-neutral-content"
+                        />
                     </div>
                     <ul tabindex="0" class="menu dropdown-content menu-sm z-[1] mt-3 w-52 rounded-box bg-base-100 p-2 shadow text-base-content border border-base-300">
                         <li class="menu-title px-4 py-2 text-xs text-base-content/50">
                             {{ authStore.user?.email }}
                         </li>
-                        <div class="divider my-1"></div>
-                        <li><router-link to="/profile">Profile</router-link></li>
-                        <li><router-link to="/settings">Settings</router-link></li>
+                        <li class="divider my-1" role="separator"></li>
+                        <li><router-link to="/profile" @click="closeMenu">Profile</router-link></li>
+                        <li><router-link to="/settings" @click="closeMenu">Settings</router-link></li>
                         <li><button type="button" @click="handleLogout" class="text-error hover:bg-error/10">Logout</button></li>
                     </ul>
                 </div>
@@ -79,27 +75,23 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
 import { useRouter } from 'vue-router';
+import UserAvatar from '@/components/UserAvatar.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
-import { getFileUrl } from '@/lib/pocketbase';
 
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
 
-const userInitial = computed(() => {
-    const email = authStore.user?.email || 'U';
-    return email.charAt(0).toUpperCase();
-});
-
-const avatarUrl = computed(() => {
-    if (!authStore.user?.avatar) return '';
-    return getFileUrl(authStore.user, authStore.user.avatar);
-});
+function closeMenu() {
+    if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+    }
+}
 
 function handleLogout() {
+    closeMenu();
     authStore.logout();
     router.push('/login');
 }

@@ -34,10 +34,16 @@ const hasError = ref(false);
 
 onMounted(async () => {
     try {
+        const oauthError = route.query.error_description || route.query.error;
+        if (oauthError) {
+            const message = Array.isArray(oauthError) ? oauthError[0] : oauthError;
+            throw new Error(String(message));
+        }
+
         const state = route.query.state;
         const code = route.query.code;
 
-        if (!state || !code) {
+        if (typeof state !== 'string' || !state || typeof code !== 'string' || !code) {
             throw new Error('Missing OAuth response parameters.');
         }
 

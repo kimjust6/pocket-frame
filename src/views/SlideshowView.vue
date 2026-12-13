@@ -10,13 +10,13 @@
     >
         <!-- Active Slide (Instant Cut, No Slide Animation) -->
         <div
-            v-if="currentImage"
+            v-if="currentImage && !showKioskOverlay"
             class="absolute inset-0 w-full h-full overflow-hidden bg-black flex items-center justify-center"
         >
             <!-- Image Slide -->
             <img
                 v-if="currentImage.type !== 'VIDEO'"
-                :key="currentImage.url"
+                :key="`${currentIndex}-${currentImage.url}`"
                 :src="currentImage.url"
                 :alt="`Slide ${currentIndex + 1}`"
                 fetchpriority="high"
@@ -27,17 +27,15 @@
             <video
                 v-else
                 ref="currentVideoRef"
-                :key="currentImage.url"
+                :key="`${currentIndex}-${currentImage.url}`"
                 :src="currentImage.url"
                 preload="auto"
                 muted
                 playsinline
                 :controls="showControls && userInteracted"
-                @mousemove="keepControlsAlive()"
-                @click="keepControlsAlive()"
-                @touchstart="keepControlsAlive()"
                 @canplay="onVideoCanPlay"
                 @ended="onVideoEnded"
+                @error="onVideoError"
                 class="relative h-full w-full object-contain z-10 pointer-events-auto"
                 referrerpolicy="no-referrer"
             ></video>
@@ -102,51 +100,29 @@
             </div>
         </transition>
 
-        <!-- Left Navigation Arrow -->
+        <!-- Left & Right Navigation Arrows -->
         <transition
+            v-for="nav in navButtons"
+            :key="nav.direction"
             enter-active-class="transition ease-out duration-300"
-            enter-from-class="-translate-x-8 opacity-0"
+            :enter-from-class="nav.slideClass"
             enter-to-class="translate-x-0 opacity-100"
             leave-active-class="transition ease-in duration-300"
             leave-from-class="translate-x-0 opacity-100"
-            leave-to-class="-translate-x-8 opacity-0"
+            :leave-to-class="nav.slideClass"
         >
             <div
                 v-show="showControls && images.length > 1"
-                class="absolute left-6 top-1/2 -translate-y-1/2 z-20 pointer-events-auto"
+                :class="nav.positionClass"
+                class="absolute top-1/2 -translate-y-1/2 z-20 pointer-events-auto"
             >
                 <button
-                    @click="prevImage"
+                    @click="nav.action"
                     class="bg-black/40 hover:bg-black/60 text-white border border-white/10 w-14 h-14 flex items-center justify-center rounded-full backdrop-blur-md transition-all shadow-lg active:scale-95"
-                    title="Previous Slide"
+                    :title="nav.title"
                 >
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7" />
-                    </svg>
-                </button>
-            </div>
-        </transition>
-
-        <!-- Right Navigation Arrow -->
-        <transition
-            enter-active-class="transition ease-out duration-300"
-            enter-from-class="translate-x-8 opacity-0"
-            enter-to-class="translate-x-0 opacity-100"
-            leave-active-class="transition ease-in duration-300"
-            leave-from-class="translate-x-0 opacity-100"
-            leave-to-class="translate-x-8 opacity-0"
-        >
-            <div
-                v-show="showControls && images.length > 1"
-                class="absolute right-6 top-1/2 -translate-y-1/2 z-20 pointer-events-auto"
-            >
-                <button
-                    @click="nextImage"
-                    class="bg-black/40 hover:bg-black/60 text-white border border-white/10 w-14 h-14 flex items-center justify-center rounded-full backdrop-blur-md transition-all shadow-lg active:scale-95"
-                    title="Next Slide"
-                >
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" :d="nav.iconPath" />
                     </svg>
                 </button>
             </div>
@@ -173,8 +149,8 @@
 
         <!-- Autoplay Fullscreen Start Overlay -->
         <div
-            v-if="autoplayFullscreen && !isFullscreen"
-            @click="toggleFullscreen"
+            v-if="showKioskOverlay"
+            @click="enterKioskMode"
             class="fixed inset-0 z-[1000] bg-black/95 flex flex-col items-center justify-center cursor-pointer select-none text-white transition-all duration-500"
         >
             <div class="text-center space-y-4 max-w-sm p-6">
@@ -183,16 +159,27 @@
                 </svg>
                 <h2 class="text-xl font-bold tracking-tight">Tap to Start Kiosk Mode</h2>
                 <p class="text-xs opacity-70">This will launch the slideshow in fullscreen.</p>
+                <button
+                    type="button"
+                    @click.stop="dismissKioskOverlay"
+                    class="btn btn-ghost btn-xs text-white/70 hover:text-white mt-2"
+                >
+                    Continue without fullscreen
+                </button>
             </div>
         </div>
     </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { pb } from '@/lib/pocketbase';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
+import { useAutoHideControls } from '@/composables/useAutoHideControls';
+import { useFullscreen } from '@/composables/useFullscreen';
+import { useSwipe } from '@/composables/useSwipe';
+import { useSlideshowVideo } from '@/composables/useSlideshowVideo';
 
 const settingsStore = useSettingsStore();
 const toastStore = useToastStore();
@@ -203,28 +190,15 @@ const statusText = ref('Loading slideshow...');
 const albumName = ref('');
 const emptyMessage = ref('No images loaded. Add an Immich share URL in Settings to start the slideshow.');
 const isLoading = ref(true);
-
-const showControls = ref(true);
-const userInteracted = ref(false);
-const isFullscreen = ref(false);
 const autoplayFullscreen = ref(false);
+const dismissedKioskPrompt = ref(false);
+const showKioskOverlay = computed(() => autoplayFullscreen.value && !isFullscreen.value && !dismissedKioskPrompt.value);
 
-// Minimal single-slot state (Instant cut, zero animation)
-const currentVideoRef = ref(null);
-const swipeOffset = ref(0);
-let isDragging = false;
-let touchStartX = 0;
-let touchStartY = 0;
-
+let isUnmounted = false;
 let slideTimerId = null;
-let controlsTimeout = null;
-let watchdogIntervalId = null;
-let videoPlayTimeoutId = null;
-
 let slideIntervalMs = 7000;
-let videoRepeatThreshold = 5;
-let videoRepeatCount = 3;
-let currentVideoPlayCount = 0;
+const videoRepeatThreshold = ref(5);
+const videoRepeatCount = ref(3);
 
 // Currently visible active image/video
 const currentImage = computed(() => {
@@ -232,65 +206,107 @@ const currentImage = computed(() => {
     return images.value[currentIndex.value] || null;
 });
 
+const { showControls, userInteracted, keepControlsAlive } = useAutoHideControls(3500);
+const { isFullscreen, toggleFullscreen } = useFullscreen();
+const {
+    currentVideoRef,
+    resetVideoPlayCount,
+    cleanupCurrentVideo,
+    onVideoCanPlay,
+    onVideoEnded,
+    onVideoError,
+    startVideoWatchdog,
+} = useSlideshowVideo({
+    currentSlide: currentImage,
+    repeatThreshold: videoRepeatThreshold,
+    repeatCount: videoRepeatCount,
+    onAdvance: nextImage,
+    onError: () => {
+        if (images.value.length > 1) {
+            nextImage();
+        } else {
+            statusText.value = 'Unable to play video.';
+        }
+    },
+});
+
+const { onTouchStart, onTouchMove, onTouchEnd } = useSwipe({
+    onSwipeLeft: nextImage,
+    onSwipeRight: prevImage,
+});
+
+const navButtons = [
+    {
+        direction: 'prev',
+        positionClass: 'left-6',
+        slideClass: '-translate-x-8 opacity-0',
+        title: 'Previous Slide',
+        iconPath: 'M15 19l-7-7 7-7',
+        action: prevImage,
+    },
+    {
+        direction: 'next',
+        positionClass: 'right-6',
+        slideClass: 'translate-x-8 opacity-0',
+        title: 'Next Slide',
+        iconPath: 'M9 5l7 7-7 7',
+        action: nextImage,
+    },
+];
+
 // Preload next image in memory for instant cuts
 function preloadNext() {
-    if (images.value.length > 1) {
-        const nextIdx = (currentIndex.value + 1) % images.value.length;
-        const nextItem = images.value[nextIdx];
-        if (nextItem && nextItem.type !== 'VIDEO' && nextItem.url) {
-            const img = new Image();
-            img.referrerPolicy = 'no-referrer';
-            img.src = nextItem.url;
-        }
+    if (images.value.length <= 1) return;
+    const nextIdx = (currentIndex.value + 1) % images.value.length;
+    const nextItem = images.value[nextIdx];
+    if (nextItem && nextItem.type !== 'VIDEO' && nextItem.url) {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.src = nextItem.url;
     }
 }
 
-function keepControlsAlive(autoHide = true) {
-    userInteracted.value = true;
-    showControls.value = true;
-    if (controlsTimeout) clearTimeout(controlsTimeout);
-    if (autoHide) {
-        controlsTimeout = setTimeout(() => {
-            showControls.value = false;
-        }, 3500);
+function goToSlide(offset) {
+    if (images.value.length === 0) return;
+    if (images.value.length === 1) {
+        const onlySlide = images.value[0];
+        if (onlySlide && onlySlide.type === 'VIDEO' && currentVideoRef.value) {
+            resetVideoPlayCount();
+            currentVideoRef.value.currentTime = 0;
+            currentVideoRef.value.play().catch(() => {});
+        }
+        return;
     }
+    cleanupCurrentVideo();
+    currentIndex.value = (currentIndex.value + offset + images.value.length) % images.value.length;
+    resetVideoPlayCount();
+    resetSlideTimer();
+    preloadNext();
 }
 
 function nextImage() {
-    if (images.value.length <= 1) return;
-    cleanupCurrentVideo();
-    currentIndex.value = (currentIndex.value + 1) % images.value.length;
-    currentVideoPlayCount = 0;
-    resetSlideTimer();
-    preloadNext();
+    goToSlide(1);
 }
 
 function prevImage() {
-    if (images.value.length <= 1) return;
-    cleanupCurrentVideo();
-    currentIndex.value = (currentIndex.value - 1 + images.value.length) % images.value.length;
-    currentVideoPlayCount = 0;
-    resetSlideTimer();
-    preloadNext();
+    goToSlide(-1);
 }
 
-function cleanupCurrentVideo() {
-    if (videoPlayTimeoutId) {
-        clearTimeout(videoPlayTimeoutId);
-        videoPlayTimeoutId = null;
+async function enterKioskMode() {
+    const entered = await toggleFullscreen();
+    if (!entered) {
+        dismissedKioskPrompt.value = true;
     }
-    const v = currentVideoRef.value;
-    if (v) {
-        try {
-            v.pause();
-            v.removeAttribute('src');
-            v.load(); // Releases hardware video decoder buffer immediately
-        } catch (e) {}
-    }
+}
+
+function dismissKioskOverlay() {
+    dismissedKioskPrompt.value = true;
 }
 
 function resetSlideTimer() {
+    if (isUnmounted || showKioskOverlay.value) return;
     if (slideTimerId) clearTimeout(slideTimerId);
+    if (images.value.length <= 1) return;
     const current = images.value[currentIndex.value];
     if (current && current.type === 'VIDEO') return;
 
@@ -299,59 +315,12 @@ function resetSlideTimer() {
     }, slideIntervalMs);
 }
 
-function onVideoCanPlay(e) {
-    const v = e.target;
-    v.muted = true;
-    if (videoPlayTimeoutId) clearTimeout(videoPlayTimeoutId);
-    videoPlayTimeoutId = setTimeout(() => {
-        videoPlayTimeoutId = null;
-        if (currentVideoRef.value !== v) return;
-        v.play()
-            .then(() => { v.muted = false; })
-            .catch(() => { v.muted = false; });
-    }, 150);
-}
-
-function onVideoEnded(e) {
-    const v = e.target;
-    const dur = v.duration || 0;
-    currentVideoPlayCount++;
-
-    if (dur <= videoRepeatThreshold && currentVideoPlayCount < videoRepeatCount) {
-        v.currentTime = 0;
-        v.play().catch(() => {});
-    } else {
-        nextImage();
+watch(showKioskOverlay, (showing) => {
+    if (!showing && !isUnmounted) {
+        resetSlideTimer();
+        preloadNext();
     }
-}
-
-function startVideoWatchdog() {
-    watchdogIntervalId = setInterval(() => {
-        const current = images.value[currentIndex.value];
-        if (current && current.type === 'VIDEO') {
-            const v = currentVideoRef.value;
-            if (v && v.duration) {
-                if (v.currentTime >= v.duration || v.ended) {
-                    nextImage();
-                }
-            }
-        }
-    }, 2000);
-}
-
-function toggleFullscreen() {
-    if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-        if (document.exitFullscreen) {
-            document.exitFullscreen().catch(() => {});
-        }
-    }
-}
-
-function onFullscreenChange() {
-    isFullscreen.value = !!document.fullscreenElement;
-}
+});
 
 function onKeyDown(e) {
     if (e.key === 'ArrowRight' || e.key === 'Right') {
@@ -363,45 +332,16 @@ function onKeyDown(e) {
     }
 }
 
-function onTouchStart(e) {
-    if (!e.touches || !e.touches[0]) return;
-    touchStartX = e.touches[0].clientX;
-    touchStartY = e.touches[0].clientY;
-    isDragging = true;
-    swipeOffset.value = 0;
-}
-
-function onTouchMove(e) {
-    if (!isDragging || !e.touches || !e.touches[0]) return;
-    const deltaX = e.touches[0].clientX - touchStartX;
-    const deltaY = e.touches[0].clientY - touchStartY;
-    if (Math.abs(deltaX) > Math.abs(deltaY)) {
-        swipeOffset.value = deltaX;
-    }
-}
-
-function onTouchEnd() {
-    if (!isDragging) return;
-    isDragging = false;
-    const threshold = 50;
-
-    if (swipeOffset.value < -threshold) {
-        nextImage();
-    } else if (swipeOffset.value > threshold) {
-        prevImage();
-    }
-    swipeOffset.value = 0;
-}
-
 async function loadSlideshowData() {
     isLoading.value = true;
     try {
         const res = await pb.send('/api/custom/slideshow', { method: 'GET' });
+        if (isUnmounted) return;
         if (res.settings) {
             settingsStore.setSettings(res.settings);
-            slideIntervalMs = (res.settings.slide_interval || 7) * 1000;
-            videoRepeatThreshold = res.settings.video_repeat_threshold || 5;
-            videoRepeatCount = res.settings.video_repeat_count || 3;
+            slideIntervalMs = (res.settings.slide_interval ?? 7) * 1000;
+            videoRepeatThreshold.value = res.settings.video_repeat_threshold ?? 5;
+            videoRepeatCount.value = res.settings.video_repeat_count ?? 3;
             autoplayFullscreen.value = !!res.settings.autoplay_fullscreen;
         }
 
@@ -427,18 +367,14 @@ async function loadSlideshowData() {
 
 onMounted(() => {
     keepControlsAlive(true);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
     window.addEventListener('keydown', onKeyDown);
     loadSlideshowData();
     startVideoWatchdog();
 });
 
 onUnmounted(() => {
-    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    isUnmounted = true;
     window.removeEventListener('keydown', onKeyDown);
-    cleanupCurrentVideo();
     if (slideTimerId) clearTimeout(slideTimerId);
-    if (controlsTimeout) clearTimeout(controlsTimeout);
-    if (watchdogIntervalId) clearInterval(watchdogIntervalId);
 });
 </script>
