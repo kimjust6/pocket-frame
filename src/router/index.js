@@ -60,6 +60,10 @@ const router = createRouter({
 router.beforeEach((to) => {
     const isAuthed = pb.authStore.isValid && !!pb.authStore.model
 
+    if (!isAuthed && pb.authStore.token) {
+        pb.authStore.clear()
+    }
+
     if (to.meta.requiresAuth && !isAuthed) {
         return { path: '/login', query: { redirect: to.fullPath } }
     }

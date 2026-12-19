@@ -43,12 +43,51 @@ const baseDeployArgs =
         : userArgs.some((arg) => !arg.startsWith("-"))
           ? userArgs
           : ["frame", ...userArgs];
+function getServerRequiredPackages() {
+    const hooksDir = path.join(workspaceRoot, "pb_hooks");
+    if (!fs.existsSync(hooksDir)) return [];
+
+    const pkgs = new Set();
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const fullPath = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                walk(fullPath);
+            } else if (entry.isFile() && /\.(js|cjs|mjs)$/.test(entry.name)) {
+                const content = fs.readFileSync(fullPath, "utf8");
+                const re = /\brequire\s*\(\s*(['"])([^'"]+)\1\s*\)/g;
+                let match;
+                while ((match = re.exec(content)) !== null) {
+                    const spec = match[2];
+                    if (spec.startsWith(".") || spec.startsWith("/")) continue;
+                    const parts = spec.split("/");
+                    const pkgName = spec.startsWith("@") && parts.length >= 2
+                        ? `${parts[0]}/${parts[1]}`
+                        : parts[0];
+                    pkgs.add(pkgName);
+                }
+            }
+        }
+    };
+    walk(hooksDir);
+    return Array.from(pkgs);
+}
+
 function getProdNodeModuleIncludes() {
-    const res = spawnSync("npm", ["ls", "--omit=dev", "--parseable", "--all"], {
-        cwd: workspaceRoot,
-        encoding: "utf8",
-        shell: isWindows,
-    });
+    const serverPkgs = getServerRequiredPackages();
+    if (serverPkgs.length === 0) {
+        return [];
+    }
+
+    const res = spawnSync(
+        "npm",
+        ["ls", "--omit=dev", "--parseable", "--all", ...serverPkgs],
+        {
+            cwd: workspaceRoot,
+            encoding: "utf8",
+            shell: isWindows,
+        }
+    );
     if (res.status !== 0 && !res.stdout) {
         console.warn(
             "Warning: Could not resolve production node_modules; skipping node_modules include."

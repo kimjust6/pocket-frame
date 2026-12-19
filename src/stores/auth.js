@@ -40,6 +40,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function login(email, password) {
+        if (pb.authStore.token) {
+            pb.authStore.clear()
+        }
         const authData = await pb
             .collection('users')
             .authWithPassword(email, password)
@@ -49,6 +52,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function register(email, password) {
+        if (pb.authStore.token) {
+            pb.authStore.clear()
+        }
         await pb.collection('users').create({
             email,
             password,
@@ -58,6 +64,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function startGoogleOAuth() {
+        if (pb.authStore.token) {
+            pb.authStore.clear()
+        }
         const methods = await pb.collection('users').listAuthMethods()
         const providers = methods?.oauth2?.providers || []
         const provider = providers.find((p) => p.name === 'google')
@@ -99,6 +108,9 @@ export const useAuthStore = defineStore('auth', () => {
         }
 
         try {
+            if (pb.authStore.token) {
+                pb.authStore.clear()
+            }
             const authData = await pb
                 .collection('users')
                 .authWithOAuth2Code(
